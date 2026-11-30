@@ -1,67 +1,101 @@
-name: Teams PR notification
+name: Teams notifications
 
+# Posts an Adaptive Card to Teams when a human:
+#   - opens a pull request
+#   - opens an issue
+#   - comments on an existing issue (comments on pull requests are ignored)
+#
 # pull_request_target so the secret is also available for PRs opened from forks.
-# Safe here: the job never checks out or runs code from the PR.
+# Safe here: the job never checks out or runs code from the PR, and all
+# user-provided text goes through env vars and jq, never into the script itself.
 on:
   pull_request_target:
     types: [opened]
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
 
 permissions: {}
 
 jobs:
   notify-teams:
+    # Humans only: skips Dependabot and every other bot account.
+    # issue_comment also fires for PR comments; those are skipped too.
+    if: >-
+      github.event.sender.type != 'Bot' &&
+      !(github.event_name == 'issue_comment' && github.event.issue.pull_request)
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Post Adaptive Card to Teams
         env:
           TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          ACTOR: ${{ github.event.sender.login }}
+          # Set for pull_request_target, otherwise for issues / issue_comment.
+          TITLE: ${{ github.event.pull_request.title || github.event.issue.title }}
+          NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          # For a comment, link straight to the comment.
+          URL: ${{ github.event.comment.html_url || github.event.pull_request.html_url || github.event.issue.html_url }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
           PR_HEAD: ${{ github.event.pull_request.head.label }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}
-          REPO: ${{ github.repository }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
           if [ -z "$TEAMS_WEBHOOK_URL" ]; then
             echo "::warning::TEAMS_WEBHOOK_URL secret is not set, skipping notification."
             exit 0
           fi
 
-          # Build the payload with jq so PR titles with quotes etc. can't break the JSON.
+          # Build the payload with jq so titles/comments with quotes etc. can't break the JSON.
           payload=$(jq -n \
-            --arg title "$PR_TITLE" \
-            --arg number "$PR_NUMBER" \
-            --arg url "$PR_URL" \
-            --arg author "$PR_AUTHOR" \
+            --arg event "$EVENT" \
+            --arg repo "$REPO" \
+            --arg actor "$ACTOR" \
+            --arg title "$TITLE" \
+            --arg number "$NUMBER" \
+            --arg url "$URL" \
             --arg base "$PR_BASE" \
             --arg head "$PR_HEAD" \
             --arg draft "$PR_DRAFT" \
-            --arg repo "$REPO" \
-            '{
-              type: "message",
-              attachments: [{
-                contentType: "application/vnd.microsoft.card.adaptive",
-                content: {
-                  "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
-                  type: "AdaptiveCard",
-                  version: "1.4",
-                  body: [
-                    { type: "TextBlock", text: ("New pull request in " + $repo), weight: "Bolder", size: "Medium" },
-                    { type: "TextBlock", text: ("#" + $number + " " + $title + (if $draft == "true" then " (draft)" else "" end)), wrap: true },
-                    { type: "FactSet", facts: [
-                      { title: "Author", value: $author },
-                      { title: "Branch", value: ($head + " → " + $base) }
-                    ]}
-                  ],
-                  actions: [
-                    { type: "Action.OpenUrl", title: "Open pull request", url: $url }
-                  ]
-                }
-              }]
-            }')
+            --arg comment "$COMMENT_BODY" \
+            '
+            (if $event == "pull_request_target" then
+               { heading: "New pull request", button: "Open pull request" }
+             elif $event == "issues" then
+               { heading: "New issue", button: "Open issue" }
+             else
+               { heading: "New comment on issue", button: "Open comment" }
+             end) as $kind
+            | ([ { title: (if $event == "issue_comment" then "Comment by" else "Author" end), value: $actor } ]
+               + (if $event == "pull_request_target" then [ { title: "Branch", value: ($head + " → " + $base) } ] else [] end)
+              ) as $facts
+            | (if ($comment | length) > 300 then ($comment[0:300] + "…") else $comment end) as $excerpt
+            | {
+                type: "message",
+                attachments: [{
+                  contentType: "application/vnd.microsoft.card.adaptive",
+                  content: {
+                    "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
+                    type: "AdaptiveCard",
+                    version: "1.4",
+                    body: (
+                      [
+                        { type: "TextBlock", text: ($kind.heading + " in " + $repo), weight: "Bolder", size: "Medium" },
+                        { type: "TextBlock", text: ("#" + $number + " " + $title + (if $draft == "true" then " (draft)" else "" end)), wrap: true },
+                        { type: "FactSet", facts: $facts }
+                      ]
+                      + (if $event == "issue_comment" then [ { type: "TextBlock", text: $excerpt, wrap: true, isSubtle: true } ] else [] end)
+                    ),
+                    actions: [
+                      { type: "Action.OpenUrl", title: $kind.button, url: $url }
+                    ]
+                  }
+                }]
+              }
+            ')
 
           curl --proto "=https" --fail-with-body -sS -X POST \
             -H "Content-Type: application/json" \
