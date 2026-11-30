@@ -1,5 +1,5 @@
 # For Elasticsearch
-certifi==2026.1.4
+certifi==2026.10.18
 elastic-transport==9.2.1
 elasticsearch==9.3.0
 urllib3==2.6.3
