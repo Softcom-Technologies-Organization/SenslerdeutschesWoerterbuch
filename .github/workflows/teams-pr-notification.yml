@@ -45,7 +45,7 @@ jobs:
               attachments: [{
                 contentType: "application/vnd.microsoft.card.adaptive",
                 content: {
-                  "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                  "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
                   type: "AdaptiveCard",
                   version: "1.4",
                   body: [
@@ -63,7 +63,7 @@ jobs:
               }]
             }')
 
-          curl --fail-with-body -sS -X POST \
+          curl --proto "=https" --fail-with-body -sS -X POST \
             -H "Content-Type: application/json" \
             -d "$payload" \
             "$TEAMS_WEBHOOK_URL"
