@@ -1,0 +1,69 @@
+name: Teams PR notification
+
+# pull_request_target so the secret is also available for PRs opened from forks.
+# Safe here: the job never checks out or runs code from the PR.
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  notify-teams:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Post Adaptive Card to Teams
+        env:
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.label }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$TEAMS_WEBHOOK_URL" ]; then
+            echo "::warning::TEAMS_WEBHOOK_URL secret is not set, skipping notification."
+            exit 0
+          fi
+
+          # Build the payload with jq so PR titles with quotes etc. can't break the JSON.
+          payload=$(jq -n \
+            --arg title "$PR_TITLE" \
+            --arg number "$PR_NUMBER" \
+            --arg url "$PR_URL" \
+            --arg author "$PR_AUTHOR" \
+            --arg base "$PR_BASE" \
+            --arg head "$PR_HEAD" \
+            --arg draft "$PR_DRAFT" \
+            --arg repo "$REPO" \
+            '{
+              type: "message",
+              attachments: [{
+                contentType: "application/vnd.microsoft.card.adaptive",
+                content: {
+                  "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
+                  type: "AdaptiveCard",
+                  version: "1.4",
+                  body: [
+                    { type: "TextBlock", text: ("New pull request in " + $repo), weight: "Bolder", size: "Medium" },
+                    { type: "TextBlock", text: ("#" + $number + " " + $title + (if $draft == "true" then " (draft)" else "" end)), wrap: true },
+                    { type: "FactSet", facts: [
+                      { title: "Author", value: $author },
+                      { title: "Branch", value: ($head + " → " + $base) }
+                    ]}
+                  ],
+                  actions: [
+                    { type: "Action.OpenUrl", title: "Open pull request", url: $url }
+                  ]
+                }
+              }]
+            }')
+
+          curl --proto "=https" --fail-with-body -sS -X POST \
+            -H "Content-Type: application/json" \
+            -d "$payload" \
+            "$TEAMS_WEBHOOK_URL"
