@@ -1,5 +1,5 @@
 asgiref==3.11.0
-certifi==2026.1.4
+certifi==2026.10.18
 charset-normalizer==3.4.4
 Django==6.0.1
 django-cors-headers==4.9.0
