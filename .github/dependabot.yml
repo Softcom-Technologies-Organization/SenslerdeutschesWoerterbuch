@@ -14,24 +14,27 @@ multi-ecosystem-groups:
       prefix: "chore(deps)"
 
 updates:
-  # Playwright npm package - grouped with Docker image
+  # All e2e npm packages - grouped with the Playwright Docker image so
+  # @playwright/test and the image always move to the same version.
+  # /e2e must not appear in another npm entry, or the group gets split.
   - package-ecosystem: "npm"
     directory: "/e2e"
     schedule:
       interval: "weekly"
     patterns:
-      - "@playwright/test"
+      - "*"
     multi-ecosystem-group: "playwright"
 
-  # Other npm packages
+  # Frontend npm packages
   - package-ecosystem: "npm"
-    directories:
-      - "/frontend"
-      - "/e2e"
+    directory: "/frontend"
     schedule:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    # Wait 5 days after a release before proposing it (security updates are not delayed)
+    cooldown:
+      default-days: 5
     groups:
       # Minor and patch version updates for Angular dependencies are grouped into a single pull request.
       angular:
@@ -51,10 +54,15 @@ updates:
         update-types:
           - "minor"
           - "patch"
-      # Group all patch updates into a single PR to reduce noise.
+      # Group all other patch updates into a single PR to reduce noise.
+      # Angular is excluded: its packages must share one version, so they
+      # are only updated together through the angular group.
       patch-updates:
         update-types:
           - "patch"
+        exclude-patterns:
+          - "@angular/*"
+          - "@angular-devkit/*"
 
     # Dependabot won't automatically open pull requests for major updates for Angular.
     ignore:
@@ -62,8 +70,6 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@angular-devkit/*"
         update-types: ["version-update:semver-major"]
-      # Ignore playwright in this ecosystem entry since it's handled by the multi-ecosystem group
-      - dependency-name: "@playwright/test"
 
     # other package updates will happen in individual PRs
 
@@ -76,7 +82,18 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    # Wait 5 days after a release before proposing it (security updates are not delayed)
+    cooldown:
+      default-days: 5
     groups:
+      # opensearch-py pins an exact opensearch-protobufs version, which in turn
+      # needs matching protobuf/grpcio versions: update them together, majors included.
+      opensearch:
+        patterns:
+          - "opensearch-py"
+          - "opensearch-protobufs"
+          - "protobuf"
+          - "grpcio"
       python-dependencies:
         update-types:
           - "minor"
@@ -102,6 +119,9 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    # Wait 5 days after a release before proposing it (security updates are not delayed)
+    cooldown:
+      default-days: 5
     groups:
       docker-images:
         update-types:
@@ -116,6 +136,9 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    # Wait 5 days after a release before proposing it (security updates are not delayed)
+    cooldown:
+      default-days: 5
     groups:
       docker-compose:
         update-types:
@@ -132,6 +155,9 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    # Wait 5 days after a release before proposing it (security updates are not delayed)
+    cooldown:
+      default-days: 5
     # group all GitHub Actions updates together in a single PR since they are usually small
     groups:
       github-actions:
@@ -145,6 +171,9 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    # Wait 5 days after a release before proposing it (security updates are not delayed)
+    cooldown:
+      default-days: 5
     groups:
       devcontainers:
         patterns:
