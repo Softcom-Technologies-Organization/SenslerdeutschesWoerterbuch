@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/devcontainers/python:3.12
+FROM mcr.microsoft.com/devcontainers/python:3.14
 
 # Remove the Yarn repository list file to prevent apt-get update failures
 # due to expired/missing GPG keys. The 'node' feature will handle Yarn installation.
