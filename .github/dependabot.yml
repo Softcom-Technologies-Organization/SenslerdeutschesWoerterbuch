@@ -128,6 +128,14 @@ updates:
           - "minor"
           - "patch"
     # major updates will happen in individual PRs
+    ignore:
+      # Python version upgrades (e.g. 3.14 -> 3.15) are done by hand, for the
+      # production image and the devcontainer together, once all pinned
+      # packages ship wheels for the new version.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "*devcontainers/python"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # Docker Compose
   - package-ecosystem: "docker-compose"

@@ -1,3 +1,3 @@
-FROM opensearchproject/opensearch:3.4.0
+FROM opensearchproject/opensearch:3.10.1
 RUN /usr/share/opensearch/bin/opensearch-plugin install --batch analysis-phonetic
 USER opensearch
