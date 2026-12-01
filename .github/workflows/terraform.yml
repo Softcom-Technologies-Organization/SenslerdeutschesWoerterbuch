@@ -22,10 +22,6 @@ on:
       - ".github/workflows/terraform.yml"
   workflow_dispatch:
 
-concurrency:
-  group: terraform
-  cancel-in-progress: false
-
 env:
   TF_VERSION: "1.17.2"
   TF_IN_AUTOMATION: "true"
@@ -45,6 +41,11 @@ jobs:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # One plan per pull request; a newer push replaces the older plan. Kept
+    # apart from the apply group so PR runs can never displace a pending apply.
+    concurrency:
+      group: terraform-plan-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     permissions:
       contents: read
       id-token: write
@@ -62,12 +63,15 @@ jobs:
           terraform_wrapper: false
 
       - name: Check formatting
+        id: fmt
         run: terraform fmt -check -recursive
 
       - name: Init
+        id: init
         run: terraform init -lock-timeout=5m
 
       - name: Validate
+        id: validate
         run: terraform validate
 
       - name: Plan
@@ -77,16 +81,32 @@ jobs:
           terraform plan -lock-timeout=5m -no-color | tee plan.txt
 
       - name: Post plan summary to the pull request
-        if: always() && steps.plan.outcome != 'skipped'
+        # Also runs when an earlier step failed, so the comment never keeps
+        # showing an older successful plan.
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          OUTCOME: ${{ steps.plan.outcome }}
+          FMT: ${{ steps.fmt.outcome }}
+          INIT: ${{ steps.init.outcome }}
+          VALIDATE: ${{ steps.validate.outcome }}
+          PLAN: ${{ steps.plan.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           # Only the one-line summary, never the full plan: it can contain
           # resource details that shouldn't be posted in a public repository.
-          SUMMARY=$(grep -E '^(Plan:|No changes\.)' plan.txt 2>/dev/null | head -1 || true)
+          if [ "$FMT" = failure ]; then
+            OUTCOME=failure; SUMMARY="Formatting check failed (run \`terraform fmt -recursive\`). No current plan."
+          elif [ "$INIT" = failure ]; then
+            OUTCOME=failure; SUMMARY="\`terraform init\` failed. No current plan."
+          elif [ "$VALIDATE" = failure ]; then
+            OUTCOME=failure; SUMMARY="\`terraform validate\` failed. No current plan."
+          elif [ "$PLAN" = success ] || [ "$PLAN" = failure ]; then
+            OUTCOME=$PLAN
+            SUMMARY=$(grep -E '^(Plan:|No changes\.)' plan.txt 2>/dev/null | head -1 || true)
+          else
+            OUTCOME=${PLAN:-skipped}; SUMMARY="The plan didn't run. No current plan."
+          fi
           {
             echo "### Terraform plan: ${OUTCOME}"
             echo
@@ -104,6 +124,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
+    # Applies run one at a time and are never cancelled.
+    concurrency:
+      group: terraform-apply
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
