@@ -83,11 +83,14 @@ JSON
 POLICIES="repos/${REPO}/environments/production/deployment-branch-policies"
 # Remove every policy other than the "main" branch policy (other branches,
 # patterns or tags would be extra ways into production).
-gh api --paginate "$POLICIES" --jq '.branch_policies[] | select(.name != "main" or .type != "branch") | .id' \
-  | while read -r policy_id; do
-      gh api -X DELETE "${POLICIES}/${policy_id}" >/dev/null
-      echo "  removed extra deployment policy ${policy_id}"
-    done
+# Collect every ID first: deleting while paging through the list would shift
+# later pages and could skip policies.
+EXTRA_POLICY_IDS=$(gh api --paginate "$POLICIES" \
+  --jq '.branch_policies[] | select(.name != "main" or .type != "branch") | .id')
+for policy_id in $EXTRA_POLICY_IDS; do
+  gh api -X DELETE "${POLICIES}/${policy_id}" >/dev/null
+  echo "  removed extra deployment policy ${policy_id}"
+done
 gh api --paginate "$POLICIES" --jq '.branch_policies[] | select(.name == "main" and .type == "branch") | .id' \
   | grep -q . \
   || gh api -X POST "$POLICIES" -f name=main -f type=branch >/dev/null
