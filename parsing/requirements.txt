@@ -1,11 +1,11 @@
 # For Elasticsearch
-certifi==2026.10.18
-elastic-transport==9.2.1
-elasticsearch==9.3.0
+certifi==2026.11.20
+elastic-transport==9.4.3
+elasticsearch==9.5.1
 urllib3==2.8.0
 
 # For PDF parsing
-pdfplumber==0.11.9
+pdfplumber==0.11.11
 
 # General
-python-dotenv==1.2.2
+python-dotenv==1.2.4
