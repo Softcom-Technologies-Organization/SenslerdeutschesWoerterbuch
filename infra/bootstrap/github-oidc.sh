@@ -44,17 +44,34 @@ create_identity() {
            "Purpose=GitHub Actions Terraform"
 }
 
+has_role() {
+  # Filters by principal ID instead of --assignee, which needs a Microsoft
+  # Graph lookup that Softcom's device policy can block.
+  local principal_id="$1" role="$2" scope="$3"
+  az role assignment list --scope "$scope" --fill-principal-name false \
+    --query "[?principalId=='${principal_id}' && roleDefinitionName=='${role}' && scope=='${scope}'].id | [0]" \
+    -o tsv | grep -q .
+}
+
 assign_role() {
   local principal_id="$1" role="$2" scope="$3"
-  local attempt
+  if has_role "$principal_id" "$role" "$scope"; then
+    echo "  $role on ${scope##*/} (already assigned)"; return 0
+  fi
+  local attempt error
   for attempt in 1 2 3 4 5 6; do
-    if az role assignment create --assignee-object-id "$principal_id" --assignee-principal-type ServicePrincipal \
-         --role "$role" --scope "$scope" -o none 2>/dev/null; then
+    if error=$(az role assignment create --assignee-object-id "$principal_id" \
+         --assignee-principal-type ServicePrincipal --role "$role" --scope "$scope" -o none 2>&1); then
       echo "  $role on ${scope##*/}"; return 0
     fi
-    echo "  waiting for the identity to be visible ($attempt)..."; sleep 15
+    # A new identity can take a moment to become visible; retry only that.
+    case "$error" in
+      *PrincipalNotFound*|*"does not exist in the directory"*)
+        echo "  waiting for the identity to be visible ($attempt)..."; sleep 15 ;;
+      *) echo "  FAILED: $role on ${scope##*/}: $error" >&2; return 1 ;;
+    esac
   done
-  echo "  FAILED: $role on ${scope##*/}" >&2; return 1
+  echo "  FAILED: $role on ${scope##*/}: identity still not visible" >&2; return 1
 }
 
 remove_state_role() {
