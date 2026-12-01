@@ -4,6 +4,7 @@ services:
   # --- SHARED SERVICES ---
   db:
     image: postgres:15
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
@@ -20,6 +21,7 @@ services:
 
   opensearch:
     image: ${ACR_REGISTRY}/opensearch:${IMAGE_TAG:-latest}
+    restart: unless-stopped
     build:
       context: .
       dockerfile: docker/opensearch/Dockerfile
@@ -36,6 +38,7 @@ services:
   # --- PRODUCTION SERVICES ---
   traefik:
     image: traefik:v3.8
+    restart: unless-stopped
     command:
       - "--api.insecure=${TRAEFIK_DASHBOARD}"
       - "--providers.docker=true"
@@ -62,6 +65,7 @@ services:
 
   backend:
     image: ${ACR_REGISTRY}/django:${IMAGE_TAG:-latest}
+    restart: unless-stopped
     build:
       context: .
       dockerfile: docker/admin-app/Dockerfile
@@ -115,6 +119,7 @@ services:
 
   frontend:
     image: ${ACR_REGISTRY}/frontend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
     build:
       context: .
       dockerfile: docker/public-app/Dockerfile
