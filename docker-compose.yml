@@ -3,7 +3,7 @@ name: senslerdeutsches-woerterbuch
 services:
   # --- SHARED SERVICES ---
   db:
-    image: postgres:15
+    image: postgres:19
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME}
