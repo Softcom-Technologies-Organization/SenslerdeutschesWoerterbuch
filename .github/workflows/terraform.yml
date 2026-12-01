@@ -1,0 +1,129 @@
+name: Terraform
+
+# Plans infrastructure changes on pull requests and applies them after merge.
+# Authentication uses GitHub OIDC with two Azure managed identities (see
+# infra/README.md): a read-only one for plans, and one that can change
+# resources, usable only from the "production" environment on main.
+#
+# This repository is public, so workflow logs are too. IDs and the approver
+# email come from secrets, which GitHub masks in the logs, and only the
+# plan's one-line summary is posted on the pull request, never the full plan.
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: terraform
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.17.2"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  ARM_USE_OIDC: "true"
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_approver: ${{ secrets.TF_APPROVER }}
+
+defaults:
+  run:
+    working-directory: ./infra
+
+jobs:
+  plan:
+    # Pull requests from forks get no secrets and no Azure token; skip them.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID_PLAN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - name: Init
+        run: terraform init -lock-timeout=5m
+
+      - name: Validate
+        run: terraform validate
+
+      - name: Plan
+        id: plan
+        run: |
+          set -o pipefail
+          terraform plan -lock-timeout=5m -no-color | tee plan.txt
+
+      - name: Post plan summary to the pull request
+        if: always() && steps.plan.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          OUTCOME: ${{ steps.plan.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Only the one-line summary, never the full plan: it can contain
+          # resource details that shouldn't be posted in a public repository.
+          SUMMARY=$(grep -E '^(Plan:|No changes\.)' plan.txt 2>/dev/null | head -1 || true)
+          {
+            echo "### Terraform plan: ${OUTCOME}"
+            echo
+            echo "${SUMMARY:-No summary available.}"
+            echo
+            echo "Details are in the [workflow run](${RUN_URL})."
+          } > comment.md
+          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+          # Update the previous plan comment, or post the first one.
+          gh pr comment "$PR" --body-file comment.md --edit-last \
+            || gh pr comment "$PR" --body-file comment.md
+
+  apply:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID_APPLY }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Init
+        run: terraform init -lock-timeout=5m
+
+      - name: Plan
+        run: terraform plan -lock-timeout=5m -no-color -out=tfplan
+
+      - name: Apply
+        run: terraform apply -lock-timeout=5m -no-color tfplan
