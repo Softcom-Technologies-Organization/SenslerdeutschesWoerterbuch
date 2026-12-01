@@ -33,27 +33,31 @@ TENANT_ID=$(az account show --query tenantId -o tsv)
 RG_ID=$(az group show -n "$RG" --query id -o tsv)
 STATE_ID=$(az storage account show -g "$RG" -n "$STATE_ACCOUNT" --query id -o tsv)
 
-create_identity() { # name
-  az identity create -g "$RG" -n "$1" -l "$LOCATION" -o none \
+create_identity() {
+  local name="$1"
+  az identity create -g "$RG" -n "$name" -l "$LOCATION" -o none \
     --tags Env=prod "Approver=${APPROVER}" "CostCenter=Infrastructure Softcom" \
            "Purpose=GitHub Actions Terraform"
 }
 
-assign_role() { # principal-id role scope
+assign_role() {
+  local principal_id="$1" role="$2" scope="$3"
+  local attempt
   for attempt in 1 2 3 4 5 6; do
-    if az role assignment create --assignee-object-id "$1" --assignee-principal-type ServicePrincipal \
-         --role "$2" --scope "$3" -o none 2>/dev/null; then
-      echo "  $2 on ${3##*/}"; return 0
+    if az role assignment create --assignee-object-id "$principal_id" --assignee-principal-type ServicePrincipal \
+         --role "$role" --scope "$scope" -o none 2>/dev/null; then
+      echo "  $role on ${scope##*/}"; return 0
     fi
     echo "  waiting for the identity to be visible ($attempt)..."; sleep 15
   done
-  echo "  FAILED: $2 on ${3##*/}" >&2; return 1
+  echo "  FAILED: $role on ${scope##*/}" >&2; return 1
 }
 
-trust_github() { # identity-name credential-name subject
-  az identity federated-credential create -g "$RG" --identity-name "$1" -n "$2" \
-    --issuer "$ISSUER" --audiences "$AUDIENCE" --subject "$3" -o none
-  echo "  trusts $3"
+trust_github() {
+  local identity="$1" credential="$2" subject="$3"
+  az identity federated-credential create -g "$RG" --identity-name "$identity" -n "$credential" \
+    --issuer "$ISSUER" --audiences "$AUDIENCE" --subject "$subject" -o none
+  echo "  trusts $subject"
 }
 
 echo "== Plan identity"
