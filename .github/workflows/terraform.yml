@@ -70,7 +70,7 @@ jobs:
 
       - name: Init
         id: init
-        run: terraform init -lock-timeout=5m
+        run: terraform init
 
       - name: Validate
         id: validate
@@ -78,9 +78,11 @@ jobs:
 
       - name: Plan
         id: plan
+        # The plan identity can only read the state, so it can't take the
+        # state lock. A PR plan only predicts changes; the apply job locks.
         run: |
           set -o pipefail
-          terraform plan -lock-timeout=5m -no-color | tee plan.txt
+          terraform plan -lock=false -no-color | tee plan.txt
 
       - name: Post plan summary to the pull request
         # Also runs when an earlier step failed, so the comment never keeps

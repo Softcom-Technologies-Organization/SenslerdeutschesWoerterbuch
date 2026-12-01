@@ -12,10 +12,14 @@
 # because this repository is public.
 #
 # It creates two user-assigned managed identities:
-#   id-woerterbuech-github-plan   Reader on the resource group. Trusted for pull requests.
-#   id-woerterbuech-github-apply  Contributor on the resource group. Trusted only for the
-#                                 "production" GitHub environment, which only main can use.
-# Both can read and write the Terraform state. Safe to run again.
+#   id-woerterbuech-github-plan   Reader on the resource group, read-only on the Terraform
+#                                 state. Trusted for pull requests, so anyone who can open
+#                                 a PR in this repository could use it: it can't change
+#                                 anything.
+#   id-woerterbuech-github-apply  Contributor on the resource group, read/write on the
+#                                 state. Trusted only for the "production" GitHub
+#                                 environment, which only main can use.
+# Safe to run again.
 set -euo pipefail
 
 : "${SUBSCRIPTION_ID:?Set SUBSCRIPTION_ID to the Azure subscription ID}"
@@ -53,6 +57,33 @@ assign_role() {
   echo "  FAILED: $role on ${scope##*/}" >&2; return 1
 }
 
+remove_state_role() {
+  # Removes a role assignment on the state storage account. That account has a
+  # delete lock, which also blocks deleting role assignments on it, so the lock
+  # is lifted for the deletion and always put back.
+  local principal_id="$1" role="$2"
+  local assignment_id
+  # Filter by principal ID instead of --assignee, which needs a Microsoft Graph
+  # lookup that Softcom's device policy can block.
+  assignment_id=$(az role assignment list --scope "$STATE_ID" --fill-principal-name false \
+    --query "[?principalId=='${principal_id}' && roleDefinitionName=='${role}'].id | [0]" -o tsv)
+  [ -n "$assignment_id" ] || return 0
+
+  local lock_name="lock-tfstate-nodelete" lock_notes
+  lock_notes=$(az lock show -n "$lock_name" -g "$RG" --resource "$STATE_ACCOUNT" \
+    --resource-type Microsoft.Storage/storageAccounts --query notes -o tsv)
+  az lock delete -n "$lock_name" -g "$RG" --resource "$STATE_ACCOUNT" \
+    --resource-type Microsoft.Storage/storageAccounts
+  local status=0
+  az role assignment delete --ids "$assignment_id" -o none || status=$?
+  az lock create -n "$lock_name" --lock-type CanNotDelete -g "$RG" --resource "$STATE_ACCOUNT" \
+    --resource-type Microsoft.Storage/storageAccounts --notes "$lock_notes" -o none
+  if [ "$status" -ne 0 ]; then
+    echo "  FAILED to remove $role on ${STATE_ACCOUNT} (lock restored)" >&2; return "$status"
+  fi
+  echo "  removed $role on ${STATE_ACCOUNT} (lock restored)"
+}
+
 trust_github() {
   local identity="$1" credential="$2" subject="$3"
   az identity federated-credential create -g "$RG" --identity-name "$identity" -n "$credential" \
@@ -65,7 +96,9 @@ create_identity id-woerterbuech-github-plan
 PLAN_PRINCIPAL=$(az identity show -g "$RG" -n id-woerterbuech-github-plan --query principalId -o tsv)
 PLAN_CLIENT=$(az identity show -g "$RG" -n id-woerterbuech-github-plan --query clientId -o tsv)
 assign_role "$PLAN_PRINCIPAL" "Reader" "$RG_ID"
-assign_role "$PLAN_PRINCIPAL" "Storage Blob Data Contributor" "$STATE_ID"
+assign_role "$PLAN_PRINCIPAL" "Storage Blob Data Reader" "$STATE_ID"
+# Earlier versions of this script gave the plan identity write access.
+remove_state_role "$PLAN_PRINCIPAL" "Storage Blob Data Contributor"
 trust_github id-woerterbuech-github-plan github-pull-request "repo:${REPO}:pull_request"
 
 echo "== Apply identity"
