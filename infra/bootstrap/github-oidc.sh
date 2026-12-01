@@ -74,6 +74,27 @@ assign_role() {
   echo "  FAILED: $role on ${scope##*/}: identity still not visible" >&2; return 1
 }
 
+STATE_LOCK="lock-tfstate-nodelete"
+STATE_LOCK_NOTES="Holds the Terraform state for ${RG}. Approver: ${APPROVER}"
+STATE_LOCK_LIFTED=0
+
+ensure_state_lock() {
+  # Creates the state account's delete lock, or confirms it. Creating a lock
+  # that already exists just updates it, so this is safe to call any time.
+  local attempt
+  for attempt in 1 2 3; do
+    if az lock create -n "$STATE_LOCK" --lock-type CanNotDelete -g "$RG" --resource "$STATE_ACCOUNT" \
+         --resource-type Microsoft.Storage/storageAccounts --notes "$STATE_LOCK_NOTES" -o none; then
+      STATE_LOCK_LIFTED=0; return 0
+    fi
+    echo "  retrying the state lock ($attempt)..." >&2; sleep 5
+  done
+  echo "  FAILED to create ${STATE_LOCK} on ${STATE_ACCOUNT}: add it by hand" >&2; return 1
+}
+
+# If the script stops while the lock is lifted, put it back on the way out.
+trap '[ "$STATE_LOCK_LIFTED" = 1 ] && ensure_state_lock' EXIT
+
 remove_state_role() {
   # Removes a role assignment on the state storage account. That account has a
   # delete lock, which also blocks deleting role assignments on it, so the lock
@@ -86,15 +107,12 @@ remove_state_role() {
     --query "[?principalId=='${principal_id}' && roleDefinitionName=='${role}'].id | [0]" -o tsv)
   [ -n "$assignment_id" ] || return 0
 
-  local lock_name="lock-tfstate-nodelete" lock_notes
-  lock_notes=$(az lock show -n "$lock_name" -g "$RG" --resource "$STATE_ACCOUNT" \
-    --resource-type Microsoft.Storage/storageAccounts --query notes -o tsv)
-  az lock delete -n "$lock_name" -g "$RG" --resource "$STATE_ACCOUNT" \
+  STATE_LOCK_LIFTED=1
+  az lock delete -n "$STATE_LOCK" -g "$RG" --resource "$STATE_ACCOUNT" \
     --resource-type Microsoft.Storage/storageAccounts
   local status=0
   az role assignment delete --ids "$assignment_id" -o none || status=$?
-  az lock create -n "$lock_name" --lock-type CanNotDelete -g "$RG" --resource "$STATE_ACCOUNT" \
-    --resource-type Microsoft.Storage/storageAccounts --notes "$lock_notes" -o none
+  ensure_state_lock
   if [ "$status" -ne 0 ]; then
     echo "  FAILED to remove $role on ${STATE_ACCOUNT} (lock restored)" >&2; return "$status"
   fi
@@ -116,6 +134,9 @@ assign_role "$PLAN_PRINCIPAL" "Reader" "$RG_ID"
 assign_role "$PLAN_PRINCIPAL" "Storage Blob Data Reader" "$STATE_ID"
 # Earlier versions of this script gave the plan identity write access.
 remove_state_role "$PLAN_PRINCIPAL" "Storage Blob Data Contributor"
+# Also on runs where nothing was removed, in case an earlier run lost the lock.
+ensure_state_lock
+echo "  state account delete lock in place"
 trust_github id-woerterbuech-github-plan github-pull-request "repo:${REPO}:pull_request"
 
 echo "== Apply identity"
