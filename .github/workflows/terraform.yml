@@ -1,0 +1,173 @@
+name: Terraform
+
+# Plans infrastructure changes on pull requests and applies them after merge.
+# Authentication uses GitHub OIDC with two Azure managed identities (see
+# infra/README.md): a read-only one for plans, and one that can change
+# resources, usable only from the "production" environment on main.
+#
+# This repository is public, so workflow logs are too. IDs and the approver
+# email come from secrets, which GitHub masks in the logs. The full plan is in
+# the job log (needed to review it), so resource details like names, IPs and
+# rules are readable by anyone; only the plan's one-line summary is posted on
+# the pull request.
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform.yml"
+  workflow_dispatch:
+
+env:
+  TF_VERSION: "1.17.2"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  ARM_USE_OIDC: "true"
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_approver: ${{ secrets.TF_APPROVER }}
+
+defaults:
+  run:
+    working-directory: ./infra
+
+jobs:
+  plan:
+    # Pull requests from forks and from Dependabot get no Actions secrets, so
+    # they can't sign in to Azure; skip them.
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One plan per pull request; a newer push replaces the older plan. Kept
+    # apart from the apply group so PR runs can never displace a pending apply.
+    concurrency:
+      group: terraform-plan-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID_PLAN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Check formatting
+        id: fmt
+        run: terraform fmt -check -recursive
+
+      - name: Init
+        id: init
+        run: terraform init
+
+      - name: Validate
+        id: validate
+        run: terraform validate
+
+      - name: Plan
+        id: plan
+        # The plan identity can only read the state, so it can't take the
+        # state lock. A PR plan only predicts changes; the apply job locks.
+        # The full plan goes to the public job log.
+        run: |
+          set -o pipefail
+          terraform plan -lock=false -no-color | tee plan.txt
+
+      - name: Post plan summary to the pull request
+        # Also runs when an earlier step failed, so the comment never keeps
+        # showing an older successful plan. Skipped when a newer push cancelled
+        # this run; the newer run posts its own summary.
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          FMT: ${{ steps.fmt.outcome }}
+          INIT: ${{ steps.init.outcome }}
+          VALIDATE: ${{ steps.validate.outcome }}
+          PLAN: ${{ steps.plan.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Only the one-line summary in the comment; the full plan is in the
+          # job log.
+          if [ "$FMT" = failure ]; then
+            OUTCOME=failure; SUMMARY="Formatting check failed (run \`terraform fmt -recursive\`). No current plan."
+          elif [ "$INIT" = failure ]; then
+            OUTCOME=failure; SUMMARY="\`terraform init\` failed. No current plan."
+          elif [ "$VALIDATE" = failure ]; then
+            OUTCOME=failure; SUMMARY="\`terraform validate\` failed. No current plan."
+          elif [ "$PLAN" = success ] || [ "$PLAN" = failure ]; then
+            OUTCOME=$PLAN
+            SUMMARY=$(grep -E '^(Plan:|No changes\.)' plan.txt 2>/dev/null | head -1 || true)
+          else
+            OUTCOME=${PLAN:-skipped}; SUMMARY="The plan didn't run. No current plan."
+          fi
+          {
+            echo "### Terraform plan: ${OUTCOME}"
+            echo
+            echo "${SUMMARY:-No summary available.}"
+            echo
+            echo "Details are in the [workflow run](${RUN_URL})."
+          } > comment.md
+          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+          # Update the previous plan comment, or post the first one.
+          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
+
+  apply:
+    # Only from main: a manual run started on another branch is skipped
+    # instead of failing on the production environment's branch policy.
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    # Applies run one at a time and a running apply is never cancelled. GitHub
+    # keeps only one waiting run per group, so if several merges queue up, the
+    # newest replaces older waiting ones; it applies all of them anyway, since
+    # it plans from the latest main.
+    concurrency:
+      group: terraform-apply
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID_APPLY }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Init
+        run: terraform init -lock-timeout=5m
+
+      - name: Plan
+        run: terraform plan -lock-timeout=5m -no-color -out=tfplan
+
+      - name: Apply
+        run: terraform apply -lock-timeout=5m -no-color tfplan

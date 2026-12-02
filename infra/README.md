@@ -1,0 +1,74 @@
+# Infrastructure (Terraform)
+
+Terraform code for the production Azure resources of the Senslerdeutsches Wörterbuch.
+
+| | |
+|---|---|
+| Subscription | `SeislerdeutschesWoerterbuech` (ID in the `AZURE_SUBSCRIPTION_ID` secret) |
+| Resource group | `rg-SeislerdeutschesWoerterbuech-prod` (Switzerland North) |
+| State | Blob `prod.terraform.tfstate` in container `tfstate` of storage account `stwoerterbuechtfstate` |
+
+## Rules
+
+- **Change Azure through this folder.** Create or change resources with a pull request here, not in the portal. Something changed by hand will show up as drift in the next `terraform plan`.
+- **No secrets in Terraform.** Secret values (passwords, keys) go into Key Vault with the Azure CLI. Terraform only creates the vault. Anything Terraform manages is written to the state in plain text.
+- **Naming** follows [Microsoft's abbreviations](https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations): `<type>-woerterbuech-prod`, e.g. `nsg-woerterbuech-prod`.
+- **Tags:** every resource gets `local.tags` from `main.tf`.
+- **No IDs or personal data in this repository.** It is public. Subscription and tenant IDs, client IDs and the approver email are GitHub secrets, passed to Terraform as environment variables.
+
+## How changes are applied
+
+Terraform runs in GitHub Actions ([`.github/workflows/terraform.yml`](../.github/workflows/terraform.yml)) whenever `infra/` changes:
+
+1. **Pull request:** checks formatting, validates, and runs `terraform plan`. Only the plan's one-line summary (e.g. `Plan: 1 to add, 0 to change, 0 to destroy.`) is posted on the pull request; the full plan is in the workflow run. This job signs in as `id-woerterbuech-github-plan`, which can only read the resource group and the state. Anyone who can open a pull request here could use that identity, so it can't change anything. Because it can't take the state lock, the plan runs with `-lock=false`; it only predicts changes. Pull requests from forks and from Dependabot are skipped, since they get no Actions secrets.
+2. **Merge to `main`:** runs `terraform apply` in the GitHub environment `production`. This job signs in as `id-woerterbuech-github-apply`, which has Contributor on the resource group. Azure only trusts it for the `production` environment, and only `main` can deploy there.
+
+   **Every apply needs an approval.** After the merge, the job waits before it starts ("Waiting for review"). A member of the `sftcm-intern-egov-gurten` team other than the person who merged approves or rejects it. Admins can't skip this. The approval comes before the job runs, so the plan to review is the one from the pull request's `plan` run. The apply job then plans again from the current state and applies that; it only differs from the PR plan if something else changed in between.
+
+Sign-in uses GitHub OIDC with federated credentials, so there's no password in GitHub. These repository secrets hold the values that shouldn't be public:
+
+| Secret | Used as |
+|---|---|
+| `AZURE_TENANT_ID` | `ARM_TENANT_ID` |
+| `AZURE_SUBSCRIPTION_ID` | `ARM_SUBSCRIPTION_ID` |
+| `AZURE_CLIENT_ID_PLAN` / `AZURE_CLIENT_ID_APPLY` | `ARM_CLIENT_ID` in the plan / apply job |
+| `TF_APPROVER` | `TF_VAR_approver`, the `Approver` tag |
+
+The workflow logs are public in this repository. GitHub masks the exact secret values in them, but **the full plan is in the log**, so everything Terraform manages (names, IP addresses, firewall rules, resource IDs) is readable by anyone. That's the price of reviewable plans in a public repository; it's one more reason Terraform must never hold secret values.
+
+### Running it locally
+
+Softcom's Conditional Access policy blocks the Microsoft Graph token the Azure provider needs on devices that aren't Intune-compliant (`AADSTS53000`), so `terraform plan` doesn't work from WSL or personal machines. `terraform init`, `fmt` and `validate` do work:
+
+```bash
+az login
+export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+cd infra
+terraform init
+terraform fmt -recursive
+terraform validate
+```
+
+Commit `.terraform.lock.hcl` when providers change.
+
+## Bootstrap (already done)
+
+The state storage account can't be managed by the Terraform that stores its state in it, so it was created once with the CLI on 1 Dec 2026:
+
+```bash
+az storage account create -g rg-SeislerdeutschesWoerterbuech-prod -n stwoerterbuechtfstate \
+  -l switzerlandnorth --sku Standard_ZRS --kind StorageV2 --min-tls-version TLS1_2 \
+  --allow-blob-public-access false --allow-shared-key-access false --https-only true
+az storage account blob-service-properties update -g rg-SeislerdeutschesWoerterbuech-prod -n stwoerterbuechtfstate \
+  --enable-versioning true --enable-delete-retention true --delete-retention-days 30 \
+  --enable-container-delete-retention true --container-delete-retention-days 30
+az storage container-rm create -g rg-SeislerdeutschesWoerterbuech-prod \
+  --storage-account stwoerterbuechtfstate -n tfstate --public-access off
+az lock create -n lock-tfstate-nodelete --lock-type CanNotDelete \
+  -g rg-SeislerdeutschesWoerterbuech-prod --resource stwoerterbuechtfstate \
+  --resource-type Microsoft.Storage/storageAccounts
+```
+
+Blob versioning and 30-day soft delete mean an earlier state can be recovered if it gets damaged. Shared-key access is off, so access is only through Entra ID roles.
+
+The GitHub Actions identities, their roles and federated credentials, the `production` environment and the repository secrets are created by [`bootstrap/github-oidc.sh`](bootstrap/github-oidc.sh). Run it once with Owner rights on the resource group and admin rights on the repository, passing `SUBSCRIPTION_ID` and `APPROVER`. It is safe to run again.
