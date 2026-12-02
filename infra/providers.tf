@@ -1,5 +1,15 @@
 provider "azurerm" {
-  features {}
+  features {
+    key_vault {
+      # Never purge a deleted vault or its secrets when Terraform destroys
+      # them: they stay recoverable for the 90-day soft-delete period.
+      purge_soft_delete_on_destroy          = false
+      purge_soft_deleted_secrets_on_destroy = false
+      # If a vault with the same name is soft-deleted, recover it instead of
+      # failing to create a new one.
+      recover_soft_deleted_key_vaults = true
+    }
+  }
 
   # The subscription comes from the ARM_SUBSCRIPTION_ID environment variable.
 
