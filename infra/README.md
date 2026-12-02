@@ -56,7 +56,7 @@ Commit `.terraform.lock.hcl` when providers change.
 `kv-woerterbuech-prod` ([`key-vault.tf`](key-vault.tf)) holds the production secrets, starting with the values from the VM's `.env`.
 
 - **Terraform creates the vault, never the secrets.** Secret values are added with the Azure CLI, so they never end up in the Terraform state.
-- **Access is through Azure RBAC.** The apply identity can't grant roles, so after the vault is created an administrator runs [`bootstrap/key-vault-access.sh`](bootstrap/key-vault-access.sh) once. It gives the administrator *Key Vault Secrets Officer* and both GitHub identities *Key Vault Reader* (vault settings only, no secret values).
+- **Access is through Azure RBAC.** The apply identity can't grant roles, so after the vault is created an administrator runs [`bootstrap/setup.sh`](#bootstrap) again. It gives the administrator *Key Vault Secrets Officer* and both GitHub identities *Key Vault Reader* (vault settings only, no secret values).
 - **Deletion is recoverable:** 90-day soft delete with purge protection. Purge protection can't be turned off, and a deleted vault's name stays reserved for 90 days.
 
 Adding or updating a secret:
@@ -67,24 +67,25 @@ az keyvault secret set --vault-name kv-woerterbuech-prod --name DB-PASSWORD --fi
 
 Secret names allow letters, digits and hyphens only, so `.env` keys use hyphens (`DB_PASSWORD` → `DB-PASSWORD`).
 
-## Bootstrap (already done)
+## Bootstrap
 
-The state storage account can't be managed by the Terraform that stores its state in it, so it was created once with the CLI on 1 Dec 2026:
+Some things can't be done by Terraform itself: the storage account that holds its state, the identities GitHub Actions signs in with, and role assignments (the apply identity can't grant roles). One script, [`bootstrap/setup.sh`](bootstrap/setup.sh), sets them all up:
 
 ```bash
-az storage account create -g rg-SeislerdeutschesWoerterbuech-prod -n stwoerterbuechtfstate \
-  -l switzerlandnorth --sku Standard_ZRS --kind StorageV2 --min-tls-version TLS1_2 \
-  --allow-blob-public-access false --allow-shared-key-access false --https-only true
-az storage account blob-service-properties update -g rg-SeislerdeutschesWoerterbuech-prod -n stwoerterbuechtfstate \
-  --enable-versioning true --enable-delete-retention true --delete-retention-days 30 \
-  --enable-container-delete-retention true --container-delete-retention-days 30
-az storage container-rm create -g rg-SeislerdeutschesWoerterbuech-prod \
-  --storage-account stwoerterbuechtfstate -n tfstate --public-access off
-az lock create -n lock-tfstate-nodelete --lock-type CanNotDelete \
-  -g rg-SeislerdeutschesWoerterbuech-prod --resource stwoerterbuechtfstate \
-  --resource-type Microsoft.Storage/storageAccounts
+az login
+gh auth login
+bash infra/bootstrap/setup.sh
 ```
 
-Blob versioning and 30-day soft delete mean an earlier state can be recovered if it gets damaged. Shared-key access is off, so access is only through Entra ID roles.
+Run it with Owner rights on the resource group and admin rights on the GitHub repository. It shows the subscription, approver and administrator it found, asks to continue, then sets up:
 
-The GitHub Actions identities, their roles and federated credentials, the `production` environment and the repository secrets are created by [`bootstrap/github-oidc.sh`](bootstrap/github-oidc.sh). Run it once with Owner rights on the resource group and admin rights on the repository, passing `SUBSCRIPTION_ID` and `APPROVER`. It is safe to run again.
+| Section | What it sets up |
+|---|---|
+| 1. Terraform state storage | Storage account `stwoerterbuechtfstate`: zone-redundant, Entra ID only, blob versioning and 30-day soft delete, private `tfstate` container, delete lock. The administrator can read the state. |
+| 2. GitHub Actions identities | The plan identity (read-only, trusted for pull requests) and the apply identity (Contributor, trusted for `production` only), with their roles. |
+| 3. GitHub environment and secrets | `production`: main only, approval by `sftcm-intern-egov-gurten`, no self-review, no admin bypass. The repository secrets with the IDs. |
+| 4. Key Vault access | Key Vault roles. Skipped until Terraform has created the vault. |
+
+It's safe to run again: it checks what exists and only adds or fixes what's missing. Run it again whenever the script changes, and once after the merge that creates the Key Vault. If the plan identity ever has write access to the state again, it stops and says how to fix it.
+
+The inputs come from your login, so nothing is kept in this public repository: the subscription named `SeislerdeutschesWoerterbuech`, the resource group's `Approver` tag, and you as the administrator. Set `SUBSCRIPTION_ID`, `APPROVER` or `ADMIN_OBJECT_ID` before the command to override them.
