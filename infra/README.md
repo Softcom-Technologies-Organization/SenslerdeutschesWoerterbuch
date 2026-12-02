@@ -20,7 +20,7 @@ Terraform code for the production Azure resources of the Senslerdeutsches Wörte
 
 Terraform runs in GitHub Actions ([`.github/workflows/terraform.yml`](../.github/workflows/terraform.yml)) whenever `infra/` changes:
 
-1. **Pull request:** checks formatting, validates, and runs `terraform plan`. Only the plan's one-line summary (e.g. `Plan: 1 to add, 0 to change, 0 to destroy.`) is posted on the pull request; the full plan is in the workflow run. This job signs in as `id-woerterbuech-github-plan`, which can only read the resource group and the state. Anyone who can open a pull request here could use that identity, so it can't change anything. Because it can't take the state lock, the plan runs with `-lock=false`; it only predicts changes. Pull requests from forks are skipped, since they get no secrets.
+1. **Pull request:** checks formatting, validates, and runs `terraform plan`. Only the plan's one-line summary (e.g. `Plan: 1 to add, 0 to change, 0 to destroy.`) is posted on the pull request; the full plan is in the workflow run. This job signs in as `id-woerterbuech-github-plan`, which can only read the resource group and the state. Anyone who can open a pull request here could use that identity, so it can't change anything. Because it can't take the state lock, the plan runs with `-lock=false`; it only predicts changes. Pull requests from forks and from Dependabot are skipped, since they get no Actions secrets.
 2. **Merge to `main`:** runs `terraform apply` in the GitHub environment `production`. This job signs in as `id-woerterbuech-github-apply`, which has Contributor on the resource group. Azure only trusts it for the `production` environment, and only `main` can deploy there.
 
 Sign-in uses GitHub OIDC with federated credentials, so there's no password in GitHub. These repository secrets hold the values that shouldn't be public:
@@ -32,7 +32,7 @@ Sign-in uses GitHub OIDC with federated credentials, so there's no password in G
 | `AZURE_CLIENT_ID_PLAN` / `AZURE_CLIENT_ID_APPLY` | `ARM_CLIENT_ID` in the plan / apply job |
 | `TF_APPROVER` | `TF_VAR_approver`, the `Approver` tag |
 
-GitHub masks secret values in the logs, which are public in this repository.
+The workflow logs are public in this repository. GitHub masks the exact secret values in them, but **the full plan is in the log**, so everything Terraform manages (names, IP addresses, firewall rules, resource IDs) is readable by anyone. That's the price of reviewable plans in a public repository; it's one more reason Terraform must never hold secret values.
 
 ### Running it locally
 

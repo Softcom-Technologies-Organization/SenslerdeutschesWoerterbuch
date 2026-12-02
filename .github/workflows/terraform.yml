@@ -6,8 +6,10 @@ name: Terraform
 # resources, usable only from the "production" environment on main.
 #
 # This repository is public, so workflow logs are too. IDs and the approver
-# email come from secrets, which GitHub masks in the logs, and only the
-# plan's one-line summary is posted on the pull request, never the full plan.
+# email come from secrets, which GitHub masks in the logs. The full plan is in
+# the job log (needed to review it), so resource details like names, IPs and
+# rules are readable by anyone; only the plan's one-line summary is posted on
+# the pull request.
 
 on:
   pull_request:
@@ -37,8 +39,12 @@ defaults:
 
 jobs:
   plan:
-    # Pull requests from forks get no secrets and no Azure token; skip them.
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    # Pull requests from forks and from Dependabot get no Actions secrets, so
+    # they can't sign in to Azure; skip them.
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # One plan per pull request; a newer push replaces the older plan. Kept
@@ -54,7 +60,7 @@ jobs:
       ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID_PLAN }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -80,14 +86,16 @@ jobs:
         id: plan
         # The plan identity can only read the state, so it can't take the
         # state lock. A PR plan only predicts changes; the apply job locks.
+        # The full plan goes to the public job log.
         run: |
           set -o pipefail
           terraform plan -lock=false -no-color | tee plan.txt
 
       - name: Post plan summary to the pull request
         # Also runs when an earlier step failed, so the comment never keeps
-        # showing an older successful plan.
-        if: always()
+        # showing an older successful plan. Skipped when a newer push cancelled
+        # this run; the newer run posts its own summary.
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -97,8 +105,8 @@ jobs:
           PLAN: ${{ steps.plan.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # Only the one-line summary, never the full plan: it can contain
-          # resource details that shouldn't be posted in a public repository.
+          # Only the one-line summary in the comment; the full plan is in the
+          # job log.
           if [ "$FMT" = failure ]; then
             OUTCOME=failure; SUMMARY="Formatting check failed (run \`terraform fmt -recursive\`). No current plan."
           elif [ "$INIT" = failure ]; then
@@ -120,15 +128,21 @@ jobs:
           } > comment.md
           cat comment.md >> "$GITHUB_STEP_SUMMARY"
           # Update the previous plan comment, or post the first one.
-          gh pr comment "$PR" --body-file comment.md --edit-last \
-            || gh pr comment "$PR" --body-file comment.md
+          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
 
   apply:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # Only from main: a manual run started on another branch is skipped
+    # instead of failing on the production environment's branch policy.
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
-    # Applies run one at a time and are never cancelled.
+    # Applies run one at a time and a running apply is never cancelled. GitHub
+    # keeps only one waiting run per group, so if several merges queue up, the
+    # newest replaces older waiting ones; it applies all of them anyway, since
+    # it plans from the latest main.
     concurrency:
       group: terraform-apply
       cancel-in-progress: false
@@ -139,7 +153,7 @@ jobs:
       ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID_APPLY }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
