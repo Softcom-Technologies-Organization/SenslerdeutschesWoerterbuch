@@ -18,7 +18,8 @@
 #                                 anything.
 #   id-woerterbuech-github-apply  Contributor on the resource group, read/write on the
 #                                 state. Trusted only for the "production" GitHub
-#                                 environment, which only main can use.
+#                                 environment, which only main can use and which
+#                                 needs an approval from the reviewer team.
 # Safe to run again.
 set -euo pipefail
 
@@ -29,6 +30,8 @@ RG="rg-SeislerdeutschesWoerterbuech-prod"
 LOCATION="switzerlandnorth"
 STATE_ACCOUNT="stwoerterbuechtfstate"
 REPO="Softcom-Technologies-Organization/SenslerdeutschesWoerterbuch"
+# GitHub team that must approve every production apply.
+REVIEWER_TEAM="sftcm-intern-egov-gurten"
 ISSUER="https://token.actions.githubusercontent.com"
 AUDIENCE="api://AzureADTokenExchange"
 
@@ -147,10 +150,22 @@ assign_role "$APPLY_PRINCIPAL" "Contributor" "$RG_ID"
 assign_role "$APPLY_PRINCIPAL" "Storage Blob Data Contributor" "$STATE_ID"
 trust_github id-woerterbuech-github-apply github-production "repo:${REPO}:environment:production"
 
-echo "== GitHub environment 'production' (main branch only)"
-gh api -X PUT "repos/${REPO}/environments/production" --input - >/dev/null <<'JSON'
-{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+echo "== GitHub environment 'production' (main only, approval required)"
+# This request sets every protection rule of the environment: anything left
+# out here would be removed on a re-run. Every apply waits for an approval
+# from the reviewer team, by someone other than whoever triggered it (usually
+# whoever merged), and admins can't bypass that.
+REVIEWER_TEAM_ID=$(gh api "orgs/${REPO%%/*}/teams/${REVIEWER_TEAM}" --jq .id)
+gh api -X PUT "repos/${REPO}/environments/production" --input - >/dev/null <<JSON
+{
+  "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true},
+  "reviewers": [{"type": "Team", "id": ${REVIEWER_TEAM_ID}}],
+  "prevent_self_review": true,
+  "can_admins_bypass": false,
+  "wait_timer": 0
+}
 JSON
+echo "  approval by ${REVIEWER_TEAM}, no self-review, no admin bypass"
 POLICIES="repos/${REPO}/environments/production/deployment-branch-policies"
 # Remove every policy other than the "main" branch policy (other branches,
 # patterns or tags would be extra ways into production).

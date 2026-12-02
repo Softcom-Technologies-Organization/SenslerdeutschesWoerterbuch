@@ -23,6 +23,8 @@ Terraform runs in GitHub Actions ([`.github/workflows/terraform.yml`](../.github
 1. **Pull request:** checks formatting, validates, and runs `terraform plan`. Only the plan's one-line summary (e.g. `Plan: 1 to add, 0 to change, 0 to destroy.`) is posted on the pull request; the full plan is in the workflow run. This job signs in as `id-woerterbuech-github-plan`, which can only read the resource group and the state. Anyone who can open a pull request here could use that identity, so it can't change anything. Because it can't take the state lock, the plan runs with `-lock=false`; it only predicts changes. Pull requests from forks and from Dependabot are skipped, since they get no Actions secrets.
 2. **Merge to `main`:** runs `terraform apply` in the GitHub environment `production`. This job signs in as `id-woerterbuech-github-apply`, which has Contributor on the resource group. Azure only trusts it for the `production` environment, and only `main` can deploy there.
 
+   **Every apply needs an approval.** After the merge, the job waits before it starts ("Waiting for review"). A member of the `sftcm-intern-egov-gurten` team other than the person who merged approves or rejects it. Admins can't skip this. The approval comes before the job runs, so the plan to review is the one from the pull request's `plan` run. The apply job then plans again from the current state and applies that; it only differs from the PR plan if something else changed in between.
+
 Sign-in uses GitHub OIDC with federated credentials, so there's no password in GitHub. These repository secrets hold the values that shouldn't be public:
 
 | Secret | Used as |
