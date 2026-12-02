@@ -51,6 +51,22 @@ terraform validate
 
 Commit `.terraform.lock.hcl` when providers change.
 
+## Key Vault
+
+`kv-woerterbuech-prod` ([`key-vault.tf`](key-vault.tf)) holds the production secrets, starting with the values from the VM's `.env`.
+
+- **Terraform creates the vault, never the secrets.** Secret values are added with the Azure CLI, so they never end up in the Terraform state.
+- **Access is through Azure RBAC.** The apply identity can't grant roles, so after the vault is created an administrator runs [`bootstrap/key-vault-access.sh`](bootstrap/key-vault-access.sh) once. It gives the administrator *Key Vault Secrets Officer* and both GitHub identities *Key Vault Reader* (vault settings only, no secret values).
+- **Deletion is recoverable:** 90-day soft delete with purge protection. Purge protection can't be turned off, and a deleted vault's name stays reserved for 90 days.
+
+Adding or updating a secret:
+
+```bash
+az keyvault secret set --vault-name kv-woerterbuech-prod --name DB-PASSWORD --file <(printf %s "$VALUE") -o none
+```
+
+Secret names allow letters, digits and hyphens only, so `.env` keys use hyphens (`DB_PASSWORD` → `DB-PASSWORD`).
+
 ## Bootstrap (already done)
 
 The state storage account can't be managed by the Terraform that stores its state in it, so it was created once with the CLI on 1 Dec 2026:
