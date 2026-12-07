@@ -10,7 +10,7 @@ def build_export_payload() -> list[dict]:
             'description': word.description,
             'sources': word.source,
             'tags': [
-                {'name': tag.name, 'display_name': tag.display_name or tag.name}
+                {'name': tag.name, 'display_name': tag.display_name}
                 for tag in sorted(word.tags.all(), key=lambda t: t.name)
             ],
         }
