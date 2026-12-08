@@ -52,6 +52,24 @@ terraform validate
 
 Commit `.terraform.lock.hcl` when providers change.
 
+## Monitoring
+
+[`monitoring.tf`](monitoring.tf) sends alerts to the team's Teams channel (action group `ag-woerterbuech-prod-teams`). Each alert posts one message when it fires and one when it resolves:
+
+| Alert | Fires when | Severity |
+|---|---|---|
+| `alert-woerterbuech-prod-vm-unavailable` | The production VM has been unavailable for 5 minutes | Error |
+| `alert-woerterbuech-prod-vm-cpu-high` | CPU averages above 90% for 15 minutes | Warning |
+| Azure Backup alerts (routed by `apr-woerterbuech-prod-backup-teams`) | A backup job of the vault `defaultVault140` fails | Set by Azure Backup |
+
+Backup job failures only raise alerts if the vault has them enabled. The vault isn't managed by Terraform yet, so that's a one-off setting:
+
+```bash
+az backup vault update --name defaultVault140 --resource-group rg-SeislerdeutschesWoerterbuech-prod --job-failure-alerts Enable
+```
+
+To check the whole chain, open the action group in the Azure portal and use **Test action group**.
+
 ## Bootstrap (already done)
 
 The state storage account can't be managed by the Terraform that stores its state in it, so it was created once with the CLI on 1 Dec 2026:
