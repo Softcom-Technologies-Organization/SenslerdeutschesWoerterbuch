@@ -61,10 +61,14 @@ The dictionary data must be imported and synced once after the first start:
    - **Default username**: `admin`
    - **Default password**: Check your `.env` file for `DJANGO_SUPERUSER_PASSWORD` (default is `ChangeMeInProduction!`)
 2. Go to **http://backend.localhost/admin/dictionary/word/**
-3. Click **IMPORT WORDS** in the top-right corner — this saves the words to the database
+3. Manually navigate to **http://backend.localhost/admin/dictionary/word/import-words/** to load the default words into the database
 4. Click **SYNC SEARCH** in the top-right corner — this syncs the words to OpenSearch so they are searchable in the frontend
 
 To verify everything works, open **http://frontend.localhost/search** — you should see words and be able to search or filter by tags.
+
+### Data Export (Backups)
+
+There is a button to manually export the current state of the database (words only) as `.json` file. Whenever you need to load a backup, you can then replace the file `words.json` and manually navigate to the import endpoint.
 
 ## Troubleshooting
 
