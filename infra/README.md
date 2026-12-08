@@ -77,9 +77,9 @@ A deleted vault is kept for 90 days, and its name stays reserved: Terraform can'
    az keyvault recover --name kv-woerterbuech-prod --resource-group rg-SeislerdeutschesWoerterbuech-prod
    ```
 
-2. If it was deleted outside Terraform (portal, CLI), that's all: the state still lists it, and the next plan shows no changes.
+2. If it was deleted outside Terraform (portal, CLI), the state still lists it, and the next plan shows no changes.
 
-3. If it was removed with Terraform (`terraform destroy`, or its block deleted from the code), the state no longer lists it. Re-adopt it with a pull request that adds an import block to `key-vault.tf`, and remove the block again after the apply:
+3. If it was removed with Terraform (`terraform destroy`, or its block deleted from the code), the state no longer lists it. Re-adopt it with a pull request that has the `azurerm_key_vault "prod"` block in `key-vault.tf` (restore it if it was deleted; an import needs it) plus this import block. Remove the import block again after the apply:
 
    ```hcl
    import {
@@ -87,6 +87,8 @@ A deleted vault is kept for 90 days, and its name stays reserved: Terraform can'
      id = "${data.azurerm_resource_group.prod.id}/providers/Microsoft.KeyVault/vaults/kv-woerterbuech-prod"
    }
    ```
+
+4. In every case, run `bash infra/bootstrap/setup.sh` again once the vault is back (after step 2, or after the apply in step 3). Deleting a vault removes its role assignments, and recovering it doesn't bring them back. The rerun restores Secrets Officer for the administrator and Reader for the GitHub identities. It needs the same rights as the first run: Owner on the resource group and admin on the GitHub repository.
 
 ## Bootstrap
 
