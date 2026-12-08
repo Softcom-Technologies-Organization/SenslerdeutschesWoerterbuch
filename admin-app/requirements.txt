@@ -6,13 +6,13 @@ django-cors-headers==4.9.0
 Events==0.5
 gitdb==4.0.12
 GitPython==3.2.1
-grpcio==1.78.0
+grpcio==1.86.0
 gunicorn==27.0.1
 idna==3.20
-opensearch-protobufs==0.19.0
-opensearch-py==3.1.0
+opensearch-protobufs==1.7.0
+opensearch-py==3.2.0
 packaging==26.4
-protobuf==6.33.5
+protobuf==7.36.2
 psycopg2-binary==2.9.13
 python-dateutil==4.0.0
 requests==2.34.2
