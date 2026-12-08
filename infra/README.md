@@ -109,6 +109,6 @@ Run it with Owner rights on the resource group and admin rights on the GitHub re
 | 3. GitHub environment and secrets | `production`: main only, approval by any member of `sftcm-intern-egov-gurten`, no admin bypass. The repository secrets with the IDs. |
 | 4. Key Vault access | Key Vault roles. Skipped until Terraform has created the vault. |
 
-It's safe to run again: it checks what exists and only adds or fixes what's missing. Run it again whenever the script changes, and once after the merge that creates the Key Vault. If the plan identity ever has write access to the state again, it stops and says how to fix it.
+It's safe to run again: it checks what exists and only adds or fixes what's missing. Run it again whenever the script changes, and once after the merge that creates the Key Vault. If the plan identity holds any role other than *Reader*, *Storage Blob Data Reader* or *Key Vault Reader*, at any scope (subscription, resource group or resource), it stops and lists those roles. That covers write access inherited from a higher scope too.
 
-The inputs come from your login, so nothing is kept in this public repository: the subscription named `SeislerdeutschesWoerterbuech`, the resource group's `Approver` tag, and you as the administrator. Set `SUBSCRIPTION_ID`, `APPROVER` or `ADMIN_OBJECT_ID` before the command to override them.
+Inputs are read from the Azure session unless set in the environment: `SUBSCRIPTION_ID` (the subscription named `SeislerdeutschesWoerterbuech`), `APPROVER` (the resource group's `Approver` tag) and `ADMIN_OBJECT_ID` (the signed-in user).

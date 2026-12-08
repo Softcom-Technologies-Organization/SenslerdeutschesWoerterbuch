@@ -174,9 +174,18 @@ PLAN_PRINCIPAL=$(az identity show -g "$RG" -n "$PLAN_IDENTITY" --query principal
 PLAN_CLIENT=$(az identity show -g "$RG" -n "$PLAN_IDENTITY" --query clientId -o tsv)
 assign_role "$PLAN_PRINCIPAL" ServicePrincipal "Reader" "$RG_ID" "$PLAN_IDENTITY"
 assign_role "$PLAN_PRINCIPAL" ServicePrincipal "Storage Blob Data Reader" "$STATE_ID" "$PLAN_IDENTITY"
-if has_role "$PLAN_PRINCIPAL" "Storage Blob Data Contributor" "$STATE_ID"; then
-  fail "$PLAN_IDENTITY can write the Terraform state. Remove its Storage Blob Data Contributor role on $STATE_ACCOUNT (lift the lock $STATE_LOCK for that) and run this again."
+# The plan identity may hold read roles only, at any scope (subscription,
+# resource group, state account, vault). Anything else could let it write the
+# state, directly or inherited, e.g. Storage Blob Data Contributor on the
+# resource group, or Contributor, which can re-enable the account's access keys.
+PLAN_OTHER_ROLES=$(az role assignment list --all --fill-principal-name false \
+  --query "[?principalId=='${PLAN_PRINCIPAL}' && !contains(['Reader', 'Storage Blob Data Reader', 'Key Vault Reader'], roleDefinitionName)].[roleDefinitionName, scope]" \
+  -o tsv) || fail "could not read the role assignments of $PLAN_IDENTITY."
+if [ -n "$PLAN_OTHER_ROLES" ]; then
+  echo "$PLAN_OTHER_ROLES" | sed 's/^/  /' >&2
+  fail "$PLAN_IDENTITY has roles beyond read access (listed above). Remove them and run this again. A role on $STATE_ACCOUNT needs its lock $STATE_LOCK lifted to be removed."
 fi
+echo "  $PLAN_IDENTITY: read roles only"
 trust_github "$PLAN_IDENTITY" github-pull-request "repo:${REPO}:pull_request"
 
 echo "== GitHub apply identity"
