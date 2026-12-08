@@ -178,6 +178,20 @@ assign_role "$PLAN_PRINCIPAL" ServicePrincipal "Storage Blob Data Reader" "$STAT
 # resource group, state account, vault). Anything else could let it write the
 # state, directly or inherited, e.g. Storage Blob Data Contributor on the
 # resource group, or Contributor, which can re-enable the account's access keys.
+# Azure only returns the assignments the caller may read, so the check needs
+# read access to role assignments at subscription scope, or it would pass on a
+# partial list.
+az rest --method get -o json \
+  --url "https://management.azure.com${RG_ID%/resourceGroups/*}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01" \
+  | python3 -c '
+import fnmatch, json, sys
+want = "Microsoft.Authorization/roleAssignments/read"
+for entry in json.load(sys.stdin)["value"]:
+    if any(fnmatch.fnmatch(want.lower(), a.lower()) for a in entry["actions"]) \
+       and not any(fnmatch.fnmatch(want.lower(), n.lower()) for n in entry["notActions"]):
+        sys.exit(0)
+sys.exit(1)' \
+  || fail "you can't read role assignments at subscription scope, so $PLAN_IDENTITY's roles can't all be checked. Run this with Reader (or more) on the subscription."
 PLAN_OTHER_ROLES=$(az role assignment list --all --fill-principal-name false \
   --query "[?principalId=='${PLAN_PRINCIPAL}' && !contains(['Reader', 'Storage Blob Data Reader', 'Key Vault Reader'], roleDefinitionName)].[roleDefinitionName, scope]" \
   -o tsv) || fail "could not read the role assignments of $PLAN_IDENTITY."
