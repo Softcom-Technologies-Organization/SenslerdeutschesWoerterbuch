@@ -100,7 +100,7 @@ gh auth login
 bash infra/bootstrap/setup.sh
 ```
 
-Run it with Owner rights on the resource group and admin rights on the GitHub repository. It shows the subscription, approver and administrator it found, asks to continue, then sets up:
+Run it with Owner rights on the resource group, at least Reader on the subscription (to check the plan identity's roles at every scope), and admin rights on the GitHub repository. It shows the subscription, approver and administrator it found, asks to continue, then sets up:
 
 | Section | What it sets up |
 |---|---|
