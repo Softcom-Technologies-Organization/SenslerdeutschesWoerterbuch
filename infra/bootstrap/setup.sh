@@ -178,6 +178,8 @@ assign_role "$PLAN_PRINCIPAL" ServicePrincipal "Storage Blob Data Reader" "$STAT
 # resource group, state account, vault). Anything else could let it write the
 # state, directly or inherited, e.g. Storage Blob Data Contributor on the
 # resource group, or Contributor, which can re-enable the account's access keys.
+# Roles granted through an Entra ID group aren't covered (that needs Microsoft
+# Graph); the identities must never be added to groups. See the README.
 # Azure only returns the assignments the caller may read, so the check needs
 # read access to role assignments at subscription scope, or it would pass on a
 # partial list.
