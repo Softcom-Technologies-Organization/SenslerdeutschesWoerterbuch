@@ -191,20 +191,21 @@ trust_github "$APPLY_IDENTITY" github-production "repo:${REPO}:environment:produ
 
 echo "== GitHub environment 'production'"
 # This request sets every protection rule of the environment: anything left out
-# here would be removed on a re-run. Every apply waits for an approval from the
-# reviewer team, by someone other than whoever triggered it (usually whoever
-# merged), and admins can't bypass that.
+# here would be removed on a re-run. Every apply waits for an approval from any
+# member of the reviewer team, and admins can't bypass that. Self-approval is
+# allowed on purpose: main's ruleset already requires a second person to approve
+# the pull request before it can be merged.
 REVIEWER_TEAM_ID=$(gh api "orgs/${REPO%%/*}/teams/${REVIEWER_TEAM}" --jq .id)
 gh api -X PUT "repos/${REPO}/environments/production" --input - >/dev/null <<JSON
 {
   "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true},
   "reviewers": [{"type": "Team", "id": ${REVIEWER_TEAM_ID}}],
-  "prevent_self_review": true,
+  "prevent_self_review": false,
   "can_admins_bypass": false,
   "wait_timer": 0
 }
 JSON
-echo "  approval by ${REVIEWER_TEAM}, no self-review, no admin bypass"
+echo "  approval by any member of ${REVIEWER_TEAM}, no admin bypass"
 
 # Only the "main" branch may deploy. Collect the other policies first: deleting
 # while paging through the list would shift pages and could skip some.
