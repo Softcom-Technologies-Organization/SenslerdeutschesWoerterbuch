@@ -23,7 +23,7 @@ Terraform runs in GitHub Actions ([`.github/workflows/terraform.yml`](../.github
 1. **Pull request:** checks formatting, validates, and runs `terraform plan`. Only the plan's one-line summary (e.g. `Plan: 1 to add, 0 to change, 0 to destroy.`) is posted on the pull request; the full plan is in the workflow run. This job signs in as `id-woerterbuech-github-plan`, which can only read the resource group and the state. Anyone who can open a pull request here could use that identity, so it can't change anything. Because it can't take the state lock, the plan runs with `-lock=false`; it only predicts changes. Pull requests from forks and from Dependabot are skipped, since they get no Actions secrets.
 2. **Merge to `main`:** runs `terraform apply` in the GitHub environment `production`. This job signs in as `id-woerterbuech-github-apply`, which has Contributor on the resource group. Azure only trusts it for the `production` environment, and only `main` can deploy there.
 
-   **Every apply needs an approval.** After the merge, the job waits before it starts ("Waiting for review"). A member of the `sftcm-intern-egov-gurten` team other than the person who merged approves or rejects it. Admins can't skip this. The approval comes before the job runs, so the plan to review is the one from the pull request's `plan` run. The apply job then plans again from the current state and applies that; it only differs from the PR plan if something else changed in between.
+   **Every apply needs an approval.** After the merge, the job waits before it starts ("Waiting for review"). Any member of the `sftcm-intern-egov-gurten` team approves or rejects it, including the person who merged: a second person has already approved the pull request, which `main`'s ruleset requires before merging. Admins can't skip the apply approval. The approval comes before the job runs, so the plan to review is the one from the pull request's `plan` run. The apply job then plans again from the current state and applies that; it only differs from the PR plan if something else changed in between.
 
 Sign-in uses GitHub OIDC with federated credentials, so there's no password in GitHub. These repository secrets hold the values that shouldn't be public:
 
@@ -104,7 +104,7 @@ Run it with Owner rights on the resource group and admin rights on the GitHub re
 |---|---|
 | 1. Terraform state storage | Storage account `stwoerterbuechtfstate`: zone-redundant, Entra ID only, blob versioning and 30-day soft delete, private `tfstate` container, delete lock. The administrator can read the state. |
 | 2. GitHub Actions identities | The plan identity (read-only, trusted for pull requests) and the apply identity (Contributor, trusted for `production` only), with their roles. |
-| 3. GitHub environment and secrets | `production`: main only, approval by `sftcm-intern-egov-gurten`, no self-review, no admin bypass. The repository secrets with the IDs. |
+| 3. GitHub environment and secrets | `production`: main only, approval by any member of `sftcm-intern-egov-gurten`, no admin bypass. The repository secrets with the IDs. |
 | 4. Key Vault access | Key Vault roles. Skipped until Terraform has created the vault. |
 
 It's safe to run again: it checks what exists and only adds or fixes what's missing. Run it again whenever the script changes, and once after the merge that creates the Key Vault. If the plan identity ever has write access to the state again, it stops and says how to fix it.
