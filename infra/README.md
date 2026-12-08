@@ -111,4 +111,6 @@ Run it with Owner rights on the resource group, at least Reader on the subscript
 
 It's safe to run again: it checks what exists and only adds or fixes what's missing. Run it again whenever the script changes, and once after the merge that creates the Key Vault. If the plan identity holds any role other than *Reader*, *Storage Blob Data Reader* or *Key Vault Reader*, at any scope (subscription, resource group or resource), it stops and lists those roles. That covers write access inherited from a higher scope too.
 
+**Never add the GitHub identities to an Entra ID group.** The check only sees roles assigned to the identity itself, not roles it would get through a group: listing group memberships needs Microsoft Graph, which Softcom's device policy blocks on most machines. The script never adds them to groups, so this only happens through a manual change in Entra ID.
+
 Inputs are read from the Azure session unless set in the environment: `SUBSCRIPTION_ID` (the subscription named `SeislerdeutschesWoerterbuech`), `APPROVER` (the resource group's `Approver` tag) and `ADMIN_OBJECT_ID` (the signed-in user).
