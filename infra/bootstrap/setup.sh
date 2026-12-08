@@ -42,9 +42,13 @@ tags() { # tags <purpose>: sets the TAGS array for resources created here
 # Role lookups filter by principal ID instead of using --assignee, which needs a
 # Microsoft Graph lookup that Softcom's device policy can block.
 has_role() { # has_role <principal-id> <role> <scope>
-  az role assignment list --scope "$3" --fill-principal-name false \
+  # A failed lookup stops the script: it must never pass for "no role", since
+  # callers rely on the answer (e.g. the plan identity must not write the state).
+  local ids
+  ids=$(az role assignment list --scope "$3" --fill-principal-name false \
     --query "[?principalId=='$1' && roleDefinitionName=='$2' && scope=='$3'].id | [0]" \
-    -o tsv | grep -q .
+    -o tsv) || fail "could not read the role assignments on ${3##*/}."
+  [ -n "$ids" ]
 }
 
 assign_role() { # assign_role <principal-id> <User|ServicePrincipal> <role> <scope> <label>
@@ -228,7 +232,11 @@ gh secret set TF_APPROVER           --repo "$REPO" --body "$APPROVER"
 # Terraform needs it to read some vault settings when it refreshes the state.
 
 echo "== Key Vault access"
-if VAULT_ID=$(az keyvault show -g "$RG" -n "$VAULT" --query id -o tsv 2>/dev/null); then
+# Listing returns nothing when the vault doesn't exist, and fails on real errors
+# (sign-in, permissions, network), which must stop the script.
+VAULT_ID=$(az keyvault list -g "$RG" --query "[?name=='${VAULT}'].id | [0]" -o tsv) \
+  || fail "could not check whether ${VAULT} exists."
+if [ -n "$VAULT_ID" ]; then
   assign_role "$ADMIN_OBJECT_ID" User "Key Vault Secrets Officer" "$VAULT_ID" "administrator"
   assign_role "$PLAN_PRINCIPAL" ServicePrincipal "Key Vault Reader" "$VAULT_ID" "$PLAN_IDENTITY"
   assign_role "$APPLY_PRINCIPAL" ServicePrincipal "Key Vault Reader" "$VAULT_ID" "$APPLY_IDENTITY"
