@@ -67,6 +67,27 @@ az keyvault secret set --vault-name kv-woerterbuech-prod --name DB-PASSWORD --fi
 
 Secret names allow letters, digits and hyphens only, so `.env` keys use hyphens (`DB_PASSWORD` → `DB-PASSWORD`).
 
+### If the vault was deleted
+
+A deleted vault is kept for 90 days, and its name stays reserved: Terraform can't create a new `kv-woerterbuech-prod` in that time, and the apply fails. The apply identity can't recover it either (that needs subscription-level rights), so an administrator does:
+
+1. Recover the vault and its secrets:
+
+   ```bash
+   az keyvault recover --name kv-woerterbuech-prod --resource-group rg-SeislerdeutschesWoerterbuech-prod
+   ```
+
+2. If it was deleted outside Terraform (portal, CLI), that's all: the state still lists it, and the next plan shows no changes.
+
+3. If it was removed with Terraform (`terraform destroy`, or its block deleted from the code), the state no longer lists it. Re-adopt it with a pull request that adds an import block to `key-vault.tf`, and remove the block again after the apply:
+
+   ```hcl
+   import {
+     to = azurerm_key_vault.prod
+     id = "${data.azurerm_resource_group.prod.id}/providers/Microsoft.KeyVault/vaults/kv-woerterbuech-prod"
+   }
+   ```
+
 ## Bootstrap
 
 Some things can't be done by Terraform itself: the storage account that holds its state, the identities GitHub Actions signs in with, and role assignments (the apply identity can't grant roles). One script, [`bootstrap/setup.sh`](bootstrap/setup.sh), sets them all up:
