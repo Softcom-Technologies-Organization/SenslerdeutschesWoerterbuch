@@ -36,7 +36,8 @@ REVIEWER_TEAM="sftcm-intern-egov-gurten"   # must approve every production apply
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
 tags() { # tags <purpose>: sets the TAGS array for resources created here
-  TAGS=(Env=prod "Approver=${APPROVER}" "CostCenter=Infrastructure Softcom" "Purpose=$1")
+  local purpose="$1"
+  TAGS=(Env=prod "Approver=${APPROVER}" "CostCenter=Infrastructure Softcom" "Purpose=${purpose}")
 }
 
 # Role lookups filter by principal ID instead of using --assignee, which needs a
@@ -44,11 +45,11 @@ tags() { # tags <purpose>: sets the TAGS array for resources created here
 has_role() { # has_role <principal-id> <role> <scope>
   # A failed lookup stops the script: it must never pass for "no role", since
   # callers rely on the answer (e.g. the plan identity must not write the state).
-  local ids
-  ids=$(az role assignment list --scope "$3" --fill-principal-name false \
-    --query "[?principalId=='$1' && roleDefinitionName=='$2' && scope=='$3'].id | [0]" \
-    -o tsv) || fail "could not read the role assignments on ${3##*/}."
-  [ -n "$ids" ]
+  local principal_id="$1" role="$2" scope="$3" ids
+  ids=$(az role assignment list --scope "$scope" --fill-principal-name false \
+    --query "[?principalId=='${principal_id}' && roleDefinitionName=='${role}' && scope=='${scope}'].id | [0]" \
+    -o tsv) || fail "could not read the role assignments on ${scope##*/}."
+  [[ -n "$ids" ]]
 }
 
 assign_role() { # assign_role <principal-id> <User|ServicePrincipal> <role> <scope> <label>
@@ -72,15 +73,17 @@ assign_role() { # assign_role <principal-id> <User|ServicePrincipal> <role> <sco
 }
 
 create_identity() { # create_identity <name>: creates or updates the managed identity
+  local name="$1"
   tags "GitHub Actions Terraform"
-  az identity create -g "$RG" -n "$1" -l "$LOCATION" -o none --tags "${TAGS[@]}"
+  az identity create -g "$RG" -n "$name" -l "$LOCATION" -o none --tags "${TAGS[@]}"
 }
 
 trust_github() { # trust_github <identity> <credential-name> <subject>
-  az identity federated-credential create -g "$RG" --identity-name "$1" -n "$2" -o none \
+  local identity="$1" credential="$2" subject="$3"
+  az identity federated-credential create -g "$RG" --identity-name "$identity" -n "$credential" -o none \
     --issuer "https://token.actions.githubusercontent.com" \
-    --audiences "api://AzureADTokenExchange" --subject "$3"
-  echo "  $1 trusted for $3"
+    --audiences "api://AzureADTokenExchange" --subject "$subject"
+  echo "  $identity trusted for $subject"
 }
 
 # --- Checks and inputs --------------------------------------------------------
@@ -91,11 +94,11 @@ command -v gh >/dev/null || fail "the GitHub CLI (gh) isn't installed."
 command -v python3 >/dev/null || fail "python3 is needed to read your user ID from the Azure login."
 az account show -o none 2>/dev/null || fail "not signed in to Azure: run 'az login'."
 gh auth status >/dev/null 2>&1 || fail "not signed in to GitHub: run 'gh auth login'."
-[ "$(gh api "repos/${REPO}" --jq .permissions.admin)" = true ] || fail "you need admin rights on ${REPO}."
+[[ "$(gh api "repos/${REPO}" --jq .permissions.admin)" == true ]] || fail "you need admin rights on ${REPO}."
 
-if [ -z "${SUBSCRIPTION_ID:-}" ]; then
+if [[ -z "${SUBSCRIPTION_ID:-}" ]]; then
   SUBSCRIPTION_ID=$(az account list --query "[?name=='${SUBSCRIPTION_NAME}'].id | [0]" -o tsv 2>/dev/null)
-  [ -n "$SUBSCRIPTION_ID" ] || fail "no access to the subscription ${SUBSCRIPTION_NAME}."
+  [[ -n "$SUBSCRIPTION_ID" ]] || fail "no access to the subscription ${SUBSCRIPTION_NAME}."
 fi
 az account set --subscription "$SUBSCRIPTION_ID"
 RG_ID=$(az group show -n "$RG" --query id -o tsv 2>/dev/null) || fail "resource group ${RG} not found."
@@ -104,7 +107,7 @@ TENANT_ID=$(az account show --query tenantId -o tsv)
 APPROVER=${APPROVER:-$(az group show -n "$RG" --query tags.Approver -o tsv)}
 [[ "$APPROVER" == *@* ]] || fail "APPROVER must be an email address (got '${APPROVER}')."
 
-if [ -z "${ADMIN_OBJECT_ID:-}" ]; then
+if [[ -z "${ADMIN_OBJECT_ID:-}" ]]; then
   # Read from the Azure login token: looking yourself up in the directory needs
   # Microsoft Graph, which Softcom's device policy can block.
   ADMIN_OBJECT_ID=$(az account get-access-token --query accessToken -o tsv | python3 -c '
@@ -117,7 +120,7 @@ fi
 echo "  subscription  ${SUBSCRIPTION_NAME}"
 echo "  approver      ${APPROVER}"
 echo "  administrator $(az account show --query user.name -o tsv)"
-if [ -t 0 ]; then
+if [[ -t 0 ]]; then
   read -r -p "Continue? [y/N] " answer
   [[ "$answer" == [yY]* ]] || { echo "Stopped, nothing changed."; exit 0; }
 fi
@@ -147,8 +150,8 @@ az storage account blob-service-properties update -g "$RG" -n "$STATE_ACCOUNT" -
   --enable-container-delete-retention true --container-delete-retention-days 30
 echo "  versioning and 30-day soft delete on"
 
-if [ "$(az storage container-rm exists -g "$RG" --storage-account "$STATE_ACCOUNT" \
-        -n "$STATE_CONTAINER" --query exists -o tsv)" != true ]; then
+if [[ "$(az storage container-rm exists -g "$RG" --storage-account "$STATE_ACCOUNT" \
+        -n "$STATE_CONTAINER" --query exists -o tsv)" != true ]]; then
   az storage container-rm create -g "$RG" --storage-account "$STATE_ACCOUNT" \
     -n "$STATE_CONTAINER" --public-access off -o none
 fi
@@ -197,7 +200,7 @@ sys.exit(1)' \
 PLAN_OTHER_ROLES=$(az role assignment list --all --fill-principal-name false \
   --query "[?principalId=='${PLAN_PRINCIPAL}' && !contains(['Reader', 'Storage Blob Data Reader', 'Key Vault Reader'], roleDefinitionName)].[roleDefinitionName, scope]" \
   -o tsv) || fail "could not read the role assignments of $PLAN_IDENTITY."
-if [ -n "$PLAN_OTHER_ROLES" ]; then
+if [[ -n "$PLAN_OTHER_ROLES" ]]; then
   echo "$PLAN_OTHER_ROLES" | sed 's/^/  /' >&2
   fail "$PLAN_IDENTITY has roles beyond read access (listed above). Remove them and run this again. A role on $STATE_ACCOUNT needs its lock $STATE_LOCK lifted to be removed."
 fi
@@ -262,7 +265,7 @@ echo "== Key Vault access"
 # (sign-in, permissions, network), which must stop the script.
 VAULT_ID=$(az keyvault list -g "$RG" --query "[?name=='${VAULT}'].id | [0]" -o tsv) \
   || fail "could not check whether ${VAULT} exists."
-if [ -n "$VAULT_ID" ]; then
+if [[ -n "$VAULT_ID" ]]; then
   assign_role "$ADMIN_OBJECT_ID" User "Key Vault Secrets Officer" "$VAULT_ID" "administrator"
   assign_role "$PLAN_PRINCIPAL" ServicePrincipal "Key Vault Reader" "$VAULT_ID" "$PLAN_IDENTITY"
   assign_role "$APPLY_PRINCIPAL" ServicePrincipal "Key Vault Reader" "$VAULT_ID" "$APPLY_IDENTITY"
