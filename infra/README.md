@@ -33,6 +33,7 @@ Sign-in uses GitHub OIDC with federated credentials, so there's no password in G
 | `AZURE_SUBSCRIPTION_ID` | `ARM_SUBSCRIPTION_ID` |
 | `AZURE_CLIENT_ID_PLAN` / `AZURE_CLIENT_ID_APPLY` | `ARM_CLIENT_ID` in the plan / apply job |
 | `TF_APPROVER` | `TF_VAR_approver`, the `Approver` tag |
+| `TF_ALERT_EMAIL` | `TF_VAR_alert_email`, the Teams channel's email address that receives Azure alerts |
 
 The workflow logs are public in this repository. GitHub masks the exact secret values in them, but **the full plan is in the log**, so everything Terraform manages (names, IP addresses, firewall rules, resource IDs) is readable by anyone. That's the price of reviewable plans in a public repository; it's one more reason Terraform must never hold secret values.
 
