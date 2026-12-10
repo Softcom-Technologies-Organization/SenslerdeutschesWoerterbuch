@@ -23,7 +23,7 @@ Terraform runs in GitHub Actions ([`.github/workflows/terraform.yml`](../.github
 1. **Pull request:** checks formatting, validates, and runs `terraform plan`. Only the plan's one-line summary (e.g. `Plan: 1 to add, 0 to change, 0 to destroy.`) is posted on the pull request; the full plan is in the workflow run. This job signs in as `id-woerterbuech-github-plan`, which can only read the resource group and the state. Anyone who can open a pull request here could use that identity, so it can't change anything. Because it can't take the state lock, the plan runs with `-lock=false`; it only predicts changes. Pull requests from forks and from Dependabot are skipped, since they get no Actions secrets.
 2. **Merge to `main`:** runs `terraform apply` in the GitHub environment `production`. This job signs in as `id-woerterbuech-github-apply`, which has Contributor on the resource group. Azure only trusts it for the `production` environment, and only `main` can deploy there.
 
-   **Every apply needs an approval.** After the merge, the job waits before it starts ("Waiting for review"). A member of the `sftcm-intern-egov-gurten` team other than the person who merged approves or rejects it. Admins can't skip this. The approval comes before the job runs, so the plan to review is the one from the pull request's `plan` run. The apply job then plans again from the current state and applies that; it only differs from the PR plan if something else changed in between.
+   **Every apply needs an approval.** After the merge, the job waits before it starts ("Waiting for review"). Any member of the `sftcm-intern-egov-gurten` team approves or rejects it, including the person who merged: a second person has already approved the pull request, which `main`'s ruleset requires before merging. Admins can't skip the apply approval. The approval comes before the job runs, so the plan to review is the one from the pull request's `plan` run. The apply job then plans again from the current state and applies that; it only differs from the PR plan if something else changed in between.
 
 Sign-in uses GitHub OIDC with federated credentials, so there's no password in GitHub. These repository secrets hold the values that shouldn't be public:
 
@@ -71,24 +71,67 @@ az backup vault update --name defaultVault140 --resource-group rg-Seislerdeutsch
 
 To check the whole chain, open the action group in the Azure portal and use **Test action group**.
 
-## Bootstrap (already done)
+## Key Vault
 
-The state storage account can't be managed by the Terraform that stores its state in it, so it was created once with the CLI on 1 Dec 2026:
+`kv-woerterbuech-prod` ([`key-vault.tf`](key-vault.tf)) holds the production secrets, starting with the values from the VM's `.env`.
+
+- **Terraform creates the vault, never the secrets.** Secret values are added with the Azure CLI, so they never end up in the Terraform state.
+- **Access is through Azure RBAC.** The apply identity can't grant roles, so after the vault is created an administrator runs [`bootstrap/setup.sh`](#bootstrap) again. It gives the administrator *Key Vault Secrets Officer* and both GitHub identities *Key Vault Reader* (vault settings only, no secret values).
+- **Reads and writes are logged.** The `AuditEvent` category goes to the Log Analytics workspace `log-woerterbuech-prod` (90 days), which the Activity Log doesn't cover. Query it in the portal under the workspace's **Logs**.
+- **Deletion is recoverable:** 90-day soft delete with purge protection. Purge protection can't be turned off, and a deleted vault's name stays reserved for 90 days.
+
+Adding or updating a secret:
 
 ```bash
-az storage account create -g rg-SeislerdeutschesWoerterbuech-prod -n stwoerterbuechtfstate \
-  -l switzerlandnorth --sku Standard_ZRS --kind StorageV2 --min-tls-version TLS1_2 \
-  --allow-blob-public-access false --allow-shared-key-access false --https-only true
-az storage account blob-service-properties update -g rg-SeislerdeutschesWoerterbuech-prod -n stwoerterbuechtfstate \
-  --enable-versioning true --enable-delete-retention true --delete-retention-days 30 \
-  --enable-container-delete-retention true --container-delete-retention-days 30
-az storage container-rm create -g rg-SeislerdeutschesWoerterbuech-prod \
-  --storage-account stwoerterbuechtfstate -n tfstate --public-access off
-az lock create -n lock-tfstate-nodelete --lock-type CanNotDelete \
-  -g rg-SeislerdeutschesWoerterbuech-prod --resource stwoerterbuechtfstate \
-  --resource-type Microsoft.Storage/storageAccounts
+az keyvault secret set --vault-name kv-woerterbuech-prod --name DB-PASSWORD --file <(printf %s "$VALUE") -o none
 ```
 
-Blob versioning and 30-day soft delete mean an earlier state can be recovered if it gets damaged. Shared-key access is off, so access is only through Entra ID roles.
+Secret names allow letters, digits and hyphens only, so `.env` keys use hyphens (`DB_PASSWORD` → `DB-PASSWORD`).
 
-The GitHub Actions identities, their roles and federated credentials, the `production` environment and the repository secrets are created by [`bootstrap/github-oidc.sh`](bootstrap/github-oidc.sh). Run it once with Owner rights on the resource group and admin rights on the repository, passing `SUBSCRIPTION_ID` and `APPROVER`. It is safe to run again.
+### If the vault was deleted
+
+A deleted vault is kept for 90 days, and its name stays reserved: Terraform can't create a new `kv-woerterbuech-prod` in that time, and the apply fails. The apply identity can't recover it either (that needs subscription-level rights), so an administrator does:
+
+1. Recover the vault and its secrets:
+
+   ```bash
+   az keyvault recover --name kv-woerterbuech-prod --resource-group rg-SeislerdeutschesWoerterbuech-prod
+   ```
+
+2. If it was deleted outside Terraform (portal, CLI), the state still lists it, and the next plan shows no changes.
+
+3. If it was removed with Terraform (`terraform destroy`, or its block deleted from the code), the state no longer lists it. Re-adopt it with a pull request that has the `azurerm_key_vault "prod"` block in `key-vault.tf` (restore it if it was deleted; an import needs it) plus this import block. Remove the import block again after the apply:
+
+   ```hcl
+   import {
+     to = azurerm_key_vault.prod
+     id = "${data.azurerm_resource_group.prod.id}/providers/Microsoft.KeyVault/vaults/kv-woerterbuech-prod"
+   }
+   ```
+
+4. In every case, run `bash infra/bootstrap/setup.sh` again once the vault is back (after step 2, or after the apply in step 3). Deleting a vault removes its role assignments, and recovering it doesn't bring them back. The rerun restores Secrets Officer for the administrator and Reader for the GitHub identities. It needs the same rights as the first run: Owner on the resource group and admin on the GitHub repository.
+
+## Bootstrap
+
+Some things can't be done by Terraform itself: the storage account that holds its state, the identities GitHub Actions signs in with, and role assignments (the apply identity can't grant roles). One script, [`bootstrap/setup.sh`](bootstrap/setup.sh), sets them all up:
+
+```bash
+az login
+gh auth login
+ALERT_EMAIL=<teams-channel-email> bash infra/bootstrap/setup.sh
+```
+
+Run it with Owner rights on the resource group, at least Reader on the subscription (to check the plan identity's roles at every scope), and admin rights on the GitHub repository. It shows the subscription, approver and administrator it found, asks to continue, then sets up:
+
+| Section | What it sets up |
+|---|---|
+| 1. Terraform state storage | Storage account `stwoerterbuechtfstate`: zone-redundant, Entra ID only, blob versioning and 30-day soft delete, private `tfstate` container, delete lock. The administrator can read the state. |
+| 2. GitHub Actions identities | The plan identity (read-only, trusted for pull requests) and the apply identity (Contributor, trusted for `production` only), with their roles. |
+| 3. GitHub environment and secrets | `production`: main only, approval by any member of `sftcm-intern-egov-gurten`, no admin bypass. The repository secrets with the IDs. |
+| 4. Key Vault access | Key Vault roles. Skipped until Terraform has created the vault. |
+
+It's safe to run again: it checks what exists and only adds or fixes what's missing. Run it again whenever the script changes, and once after the merge that creates the Key Vault. If the plan identity holds any role other than *Reader*, *Storage Blob Data Reader* or *Key Vault Reader*, at any scope (subscription, resource group or resource), it stops and lists those roles. That covers write access inherited from a higher scope too.
+
+**Never add the GitHub identities to an Entra ID group.** The check only sees roles assigned to the identity itself, not roles it would get through a group: listing group memberships needs Microsoft Graph, which Softcom's device policy blocks on most machines. The script never adds them to groups, so this only happens through a manual change in Entra ID.
+
+Inputs are read from the Azure session unless set in the environment: `SUBSCRIPTION_ID` (the subscription named `SeislerdeutschesWoerterbuech`), `APPROVER` (the resource group's `Approver` tag) and `ADMIN_OBJECT_ID` (the signed-in user). `ALERT_EMAIL` (the Teams channel's email address, stored as the `TF_ALERT_EMAIL` secret) has no source in the session and must always be set.
