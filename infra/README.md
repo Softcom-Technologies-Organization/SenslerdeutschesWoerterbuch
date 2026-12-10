@@ -54,11 +54,12 @@ Commit `.terraform.lock.hcl` when providers change.
 
 ## Monitoring
 
-[`monitoring.tf`](monitoring.tf) sends alerts to the team's Teams channel (action group `ag-woerterbuech-prod-teams`). The two VM alerts post a message when they fire and another when they resolve. Backup alerts only post when they fire:
+[`monitoring.tf`](monitoring.tf) sends alerts to the team's Teams channel (action group `ag-woerterbuech-prod-teams`). The two VM alerts post a message when they fire and another when they resolve. The stop alerts and backup alerts only post when they fire:
 
 | Alert | Fires when | Severity |
 |---|---|---|
 | `alert-woerterbuech-prod-vm-unavailable` | The production VM has been unavailable for 5 minutes | Error |
+| `alert-woerterbuech-prod-vm-stopped`, `alert-woerterbuech-prod-vm-deallocated` | The production VM is stopped or deallocated from the portal, CLI or API | None (activity log) |
 | `alert-woerterbuech-prod-vm-cpu-high` | CPU averages above 90% for 15 minutes | Warning |
 | Azure Backup alerts (routed by `apr-woerterbuech-prod-backup-teams`) | A backup job of the vault `defaultVault140` fails | Set by Azure Backup |
 

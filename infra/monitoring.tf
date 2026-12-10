@@ -1,6 +1,5 @@
 # Where Azure sends alerts: the team's Teams channel, through its email
-# address. Alert rules point to this action group; each alert sends one
-# message when it fires and one when it resolves.
+# address. Alert rules point to this action group.
 
 resource "azurerm_monitor_action_group" "teams" {
   name                = "ag-woerterbuech-prod-teams"
@@ -34,7 +33,7 @@ resource "azurerm_monitor_metric_alert" "vm_unavailable" {
   name                = "alert-woerterbuech-prod-vm-unavailable"
   resource_group_name = data.azurerm_resource_group.prod.name
   scopes              = [data.azurerm_virtual_machine.qa.id]
-  description         = "The production VM has been unavailable (stopped, rebooting or failing) for 5 minutes."
+  description         = "The production VM has been unavailable (rebooting, shut down from inside, or failing) for 5 minutes."
   severity            = 1 # error
   frequency           = "PT1M"
   window_size         = "PT5M"
@@ -69,6 +68,34 @@ resource "azurerm_monitor_metric_alert" "vm_cpu_high" {
     aggregation      = "Average"
     operator         = "GreaterThan"
     threshold        = 90
+  }
+
+  action {
+    action_group_id = azurerm_monitor_action_group.teams.id
+  }
+
+  tags = local.tags
+}
+
+# The availability metric sends no data while the VM is stopped from the
+# portal, CLI or API, so the rule above can't see those stops. These alerts
+# watch the stop operations in the activity log instead.
+resource "azurerm_monitor_activity_log_alert" "vm_stopped" {
+  for_each = {
+    stopped     = "Microsoft.Compute/virtualMachines/powerOff/action"
+    deallocated = "Microsoft.Compute/virtualMachines/deallocate/action"
+  }
+
+  name                = "alert-woerterbuech-prod-vm-${each.key}"
+  resource_group_name = data.azurerm_resource_group.prod.name
+  location            = "global"
+  scopes              = [data.azurerm_virtual_machine.qa.id]
+  description         = "Someone or something ${each.key} the production VM."
+
+  criteria {
+    category       = "Administrative"
+    operation_name = each.value
+    status         = "Succeeded"
   }
 
   action {
