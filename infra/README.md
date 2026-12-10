@@ -58,7 +58,7 @@ Commit `.terraform.lock.hcl` when providers change.
 
 | Alert | Fires when | Severity |
 |---|---|---|
-| `alert-woerterbuech-prod-vm-unavailable` | The production VM has been unavailable for 5 minutes | Error |
+| `alert-woerterbuech-prod-vm-unavailable` | The production VM was unavailable at some point in the last 5 minutes | Error |
 | `alert-woerterbuech-prod-vm-stopped`, `alert-woerterbuech-prod-vm-deallocated` | The production VM is stopped or deallocated from the portal, CLI or API | None (activity log) |
 | `alert-woerterbuech-prod-vm-cpu-high` | CPU averages above 90% for 15 minutes | Warning |
 | Azure Backup alerts (routed by `apr-woerterbuech-prod-backup-teams`) | A backup job of the vault `defaultVault140` fails | Set by Azure Backup |

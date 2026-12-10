@@ -33,7 +33,7 @@ resource "azurerm_monitor_metric_alert" "vm_unavailable" {
   name                = "alert-woerterbuech-prod-vm-unavailable"
   resource_group_name = data.azurerm_resource_group.prod.name
   scopes              = [data.azurerm_virtual_machine.qa.id]
-  description         = "The production VM has been unavailable (rebooting, shut down from inside, or failing) for 5 minutes."
+  description         = "The production VM was unavailable at some point in the last 5 minutes (rebooting, shut down from inside, or failing)."
   severity            = 1 # error
   frequency           = "PT1M"
   window_size         = "PT5M"
