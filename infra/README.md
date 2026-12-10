@@ -54,7 +54,7 @@ Commit `.terraform.lock.hcl` when providers change.
 
 ## Monitoring
 
-[`monitoring.tf`](monitoring.tf) sends alerts to the team's Teams channel (action group `ag-woerterbuech-prod-teams`). Each alert posts one message when it fires and one when it resolves:
+[`monitoring.tf`](monitoring.tf) sends alerts to the team's Teams channel (action group `ag-woerterbuech-prod-teams`). The two VM alerts post a message when they fire and another when they resolve. Backup alerts only post when they fire:
 
 | Alert | Fires when | Severity |
 |---|---|---|
