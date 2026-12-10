@@ -77,6 +77,7 @@ To check the whole chain, open the action group in the Azure portal and use **Te
 
 - **Terraform creates the vault, never the secrets.** Secret values are added with the Azure CLI, so they never end up in the Terraform state.
 - **Access is through Azure RBAC.** The apply identity can't grant roles, so after the vault is created an administrator runs [`bootstrap/setup.sh`](#bootstrap) again. It gives the administrator *Key Vault Secrets Officer* and both GitHub identities *Key Vault Reader* (vault settings only, no secret values).
+- **Reads and writes are logged.** The `AuditEvent` category goes to the Log Analytics workspace `log-woerterbuech-prod` (90 days), which the Activity Log doesn't cover. Query it in the portal under the workspace's **Logs**.
 - **Deletion is recoverable:** 90-day soft delete with purge protection. Purge protection can't be turned off, and a deleted vault's name stays reserved for 90 days.
 
 Adding or updating a secret:

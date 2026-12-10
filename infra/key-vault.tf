@@ -21,6 +21,27 @@ resource "azurerm_key_vault" "prod" {
   tags = local.tags
 }
 
+# Data-plane audit log: who read or wrote which secret.
+resource "azurerm_log_analytics_workspace" "prod" {
+  name                = "log-woerterbuech-prod"
+  location            = local.location
+  resource_group_name = data.azurerm_resource_group.prod.name
+  sku                 = "PerGB2018"
+  retention_in_days   = 90
+
+  tags = local.tags
+}
+
+resource "azurerm_monitor_diagnostic_setting" "key_vault_audit" {
+  name                       = "audit"
+  target_resource_id         = azurerm_key_vault.prod.id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.prod.id
+
+  enabled_log {
+    category = "AuditEvent"
+  }
+}
+
 output "key_vault_name" {
   value = azurerm_key_vault.prod.name
 }
