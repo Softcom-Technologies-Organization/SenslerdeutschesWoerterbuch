@@ -1,5 +1,4 @@
-# Network rules for the production VM, following Softcom's NSG standard
-# (Confluence: "Standardization des NSG").
+# Network rules for the production VM.
 
 data "azurerm_subnet" "prod" {
   name                 = "snet-switzerlandnorth-1"
