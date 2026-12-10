@@ -16,16 +16,18 @@
 # Inputs, each read from the Azure session unless set in the environment:
 #   SUBSCRIPTION_ID  the subscription named in SUBSCRIPTION_NAME below
 #   APPROVER         the resource group's Approver tag
+#   ALERT_EMAIL      the Teams channel's email address for alerts (required)
 #   ADMIN_OBJECT_ID  the signed-in Azure user
 set -euo pipefail
 
 SUBSCRIPTION_NAME="SeislerdeutschesWoerterbuech"
 RG="rg-SeislerdeutschesWoerterbuech-prod"
 LOCATION="switzerlandnorth"
+# Keep in sync with the backend block in versions.tf.
 STATE_ACCOUNT="stwoerterbuechtfstate"
 STATE_CONTAINER="tfstate"
 STATE_LOCK="lock-tfstate-nodelete"
-VAULT="kv-woerterbuech-prod"
+VAULT="kv-woerterbuech-prod"   # keep in sync with key-vault.tf
 PLAN_IDENTITY="id-woerterbuech-github-plan"
 APPLY_IDENTITY="id-woerterbuech-github-apply"
 REPO="Softcom-Technologies-Organization/SenslerdeutschesWoerterbuch"
@@ -86,6 +88,37 @@ trust_github() { # trust_github <identity> <credential-name> <subject>
   echo "  $identity trusted for $subject"
 }
 
+# The plan identity may hold read roles only, at any scope (subscription,
+# resource group, state account, vault). Anything else could let it write the
+# state, directly or inherited, e.g. Storage Blob Data Contributor on the
+# resource group, or Contributor, which can re-enable the account's access keys.
+# Roles granted through an Entra ID group aren't covered (that needs Microsoft
+# Graph); the identities must never be added to groups. See the README.
+# Azure only returns the assignments the caller may read, so the check needs
+# read access to role assignments at subscription scope, or it would pass on a
+# partial list.
+assert_plan_identity_read_only() {
+  local other_roles
+  az rest --method get -o json \
+    --url "https://management.azure.com${RG_ID%/resourceGroups/*}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01" \
+    | python3 -c '
+import fnmatch, json, sys
+want = "Microsoft.Authorization/roleAssignments/read"
+for entry in json.load(sys.stdin)["value"]:
+    if any(fnmatch.fnmatch(want.lower(), a.lower()) for a in entry["actions"]) \
+       and not any(fnmatch.fnmatch(want.lower(), n.lower()) for n in entry["notActions"]):
+        sys.exit(0)
+sys.exit(1)' \
+    || fail "you can't read role assignments at subscription scope, so $PLAN_IDENTITY's roles can't all be checked. Run this with Reader (or more) on the subscription."
+  other_roles=$(az role assignment list --all --fill-principal-name false \
+    --query "[?principalId=='${PLAN_PRINCIPAL}' && !contains(['Reader', 'Storage Blob Data Reader', 'Key Vault Reader'], roleDefinitionName)].[roleDefinitionName, scope]" \
+    -o tsv) || fail "could not read the role assignments of $PLAN_IDENTITY."
+  if [[ -n "$other_roles" ]]; then
+    echo "$other_roles" | sed 's/^/  /' >&2
+    fail "$PLAN_IDENTITY has roles beyond read access (listed above). Remove them and run this again. A role on $STATE_ACCOUNT needs its lock $STATE_LOCK lifted to be removed."
+  fi
+}
+
 # --- Checks and inputs --------------------------------------------------------
 
 echo "== Checks"
@@ -106,6 +139,7 @@ TENANT_ID=$(az account show --query tenantId -o tsv)
 
 APPROVER=${APPROVER:-$(az group show -n "$RG" --query tags.Approver -o tsv)}
 [[ "$APPROVER" == *@* ]] || fail "APPROVER must be an email address (got '${APPROVER}')."
+[[ "${ALERT_EMAIL:-}" == *@* ]] || fail "ALERT_EMAIL must be set to the Teams channel's email address."
 
 if [[ -z "${ADMIN_OBJECT_ID:-}" ]]; then
   # Read from the Azure login token: looking yourself up in the directory needs
@@ -177,33 +211,7 @@ PLAN_PRINCIPAL=$(az identity show -g "$RG" -n "$PLAN_IDENTITY" --query principal
 PLAN_CLIENT=$(az identity show -g "$RG" -n "$PLAN_IDENTITY" --query clientId -o tsv)
 assign_role "$PLAN_PRINCIPAL" ServicePrincipal "Reader" "$RG_ID" "$PLAN_IDENTITY"
 assign_role "$PLAN_PRINCIPAL" ServicePrincipal "Storage Blob Data Reader" "$STATE_ID" "$PLAN_IDENTITY"
-# The plan identity may hold read roles only, at any scope (subscription,
-# resource group, state account, vault). Anything else could let it write the
-# state, directly or inherited, e.g. Storage Blob Data Contributor on the
-# resource group, or Contributor, which can re-enable the account's access keys.
-# Roles granted through an Entra ID group aren't covered (that needs Microsoft
-# Graph); the identities must never be added to groups. See the README.
-# Azure only returns the assignments the caller may read, so the check needs
-# read access to role assignments at subscription scope, or it would pass on a
-# partial list.
-az rest --method get -o json \
-  --url "https://management.azure.com${RG_ID%/resourceGroups/*}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01" \
-  | python3 -c '
-import fnmatch, json, sys
-want = "Microsoft.Authorization/roleAssignments/read"
-for entry in json.load(sys.stdin)["value"]:
-    if any(fnmatch.fnmatch(want.lower(), a.lower()) for a in entry["actions"]) \
-       and not any(fnmatch.fnmatch(want.lower(), n.lower()) for n in entry["notActions"]):
-        sys.exit(0)
-sys.exit(1)' \
-  || fail "you can't read role assignments at subscription scope, so $PLAN_IDENTITY's roles can't all be checked. Run this with Reader (or more) on the subscription."
-PLAN_OTHER_ROLES=$(az role assignment list --all --fill-principal-name false \
-  --query "[?principalId=='${PLAN_PRINCIPAL}' && !contains(['Reader', 'Storage Blob Data Reader', 'Key Vault Reader'], roleDefinitionName)].[roleDefinitionName, scope]" \
-  -o tsv) || fail "could not read the role assignments of $PLAN_IDENTITY."
-if [[ -n "$PLAN_OTHER_ROLES" ]]; then
-  echo "$PLAN_OTHER_ROLES" | sed 's/^/  /' >&2
-  fail "$PLAN_IDENTITY has roles beyond read access (listed above). Remove them and run this again. A role on $STATE_ACCOUNT needs its lock $STATE_LOCK lifted to be removed."
-fi
+assert_plan_identity_read_only
 echo "  $PLAN_IDENTITY: read roles only"
 trust_github "$PLAN_IDENTITY" github-pull-request "repo:${REPO}:pull_request"
 
@@ -254,6 +262,7 @@ gh secret set AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUBSCRIPTION_ID"
 gh secret set AZURE_CLIENT_ID_PLAN  --repo "$REPO" --body "$PLAN_CLIENT"
 gh secret set AZURE_CLIENT_ID_APPLY --repo "$REPO" --body "$APPLY_CLIENT"
 gh secret set TF_APPROVER           --repo "$REPO" --body "$APPROVER"
+gh secret set TF_ALERT_EMAIL        --repo "$REPO" --body "$ALERT_EMAIL"
 
 # --- 4. Key Vault access ------------------------------------------------------
 # The apply identity can't grant roles, so vault access is set here. The GitHub
