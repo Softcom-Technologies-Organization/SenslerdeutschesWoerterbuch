@@ -52,6 +52,12 @@ terraform validate
 
 Commit `.terraform.lock.hcl` when providers change.
 
+## Network
+
+[`network.tf`](network.tf) creates `nsg-woerterbuech-prod` with Softcom's standard rules ([Standardization des NSG](https://softcomtechnologies.atlassian.net/wiki/spaces/SUP/pages/2915074065/Standardization+des+NSG)) and attaches it to the subnet `snet-switzerlandnorth-1`. Inbound allows only 443, 80 and SSH from the Bastion (`168.63.129.16`); outbound allows only HTTP(S), NTP, ICMP and DNS. Everything else is denied.
+
+The old `qa-nsg` stays on the VM's network interface until the new rules are checked, then it is removed by hand (`az network nic update --remove networkSecurityGroup`) and deleted. While both exist, traffic must pass both.
+
 ## Bootstrap (already done)
 
 The state storage account can't be managed by the Terraform that stores its state in it, so it was created once with the CLI on 1 Dec 2026:
