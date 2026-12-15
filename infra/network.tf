@@ -33,10 +33,6 @@ locals {
       priority = 201, direction = "Outbound", access = "Allow", protocol = "Udp"
       ports    = ["123"], source = "VirtualNetwork", destination = "Internet"
     }
-    OUT_Allow_Internet_ICMP = {
-      priority = 203, direction = "Outbound", access = "Allow", protocol = "Icmp"
-      ports    = ["*"], source = "VirtualNetwork", destination = "Internet"
-    }
     OUT_Allow_Internet_DNS_TCP = {
       priority = 204, direction = "Outbound", access = "Allow", protocol = "Tcp"
       ports    = ["53"], source = "VirtualNetwork", destination = "Internet"
