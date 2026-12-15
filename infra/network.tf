@@ -9,7 +9,7 @@ data "azurerm_subnet" "prod" {
 locals {
   nsg_rules = {
     IN_Allow_HTTPS = {
-      priority = 100, direction = "Inbound", access = "Allow", protocol = "Tcp"
+      priority = 200, direction = "Inbound", access = "Allow", protocol = "Tcp"
       ports    = ["443"], source = "Internet", destination = "VirtualNetwork"
     }
     IN_Allow_Bastion_SSH_to_Vm = {
