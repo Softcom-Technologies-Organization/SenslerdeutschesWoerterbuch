@@ -17,10 +17,9 @@ locals {
       priority = 101, direction = "Inbound", access = "Allow", protocol = "Tcp"
       ports    = ["80"], source = "Internet", destination = "VirtualNetwork"
     }
-    # The Bastion (Developer SKU) reaches the VM from this Azure address.
-    IN_Allow_Bastion_SSH = {
-      priority = 110, direction = "Inbound", access = "Allow", protocol = "Tcp"
-      ports    = ["22"], source = "168.63.129.16", destination = "VirtualNetwork"
+    IN_Allow_Bastion_SSH_to_Vm = {
+      priority = 102, direction = "Inbound", access = "Allow", protocol = "Tcp"
+      ports    = ["22"], source = "172.16.0.0/24", destination = "172.16.0.0/24"
     }
     IN_Deny_All = {
       priority = 1000, direction = "Inbound", access = "Deny", protocol = "*"
