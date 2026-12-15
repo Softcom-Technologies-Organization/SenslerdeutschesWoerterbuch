@@ -12,11 +12,6 @@ locals {
       priority = 100, direction = "Inbound", access = "Allow", protocol = "Tcp"
       ports    = ["443"], source = "Internet", destination = "VirtualNetwork"
     }
-    # Let's Encrypt and the redirect to HTTPS.
-    IN_Allow_HTTP = {
-      priority = 101, direction = "Inbound", access = "Allow", protocol = "Tcp"
-      ports    = ["80"], source = "Internet", destination = "VirtualNetwork"
-    }
     IN_Allow_Bastion_SSH_to_Vm = {
       priority = 102, direction = "Inbound", access = "Allow", protocol = "Tcp"
       ports    = ["22"], source = "172.16.0.0/24", destination = "172.16.0.0/24"
