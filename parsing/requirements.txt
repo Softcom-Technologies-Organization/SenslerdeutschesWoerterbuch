@@ -1,7 +1,7 @@
 # For Elasticsearch
 certifi==2026.11.20
-elastic-transport==9.4.3
-elasticsearch==9.5.1
+elastic-transport==9.6.0
+elasticsearch==9.6.1
 urllib3==2.8.0
 
 # For PDF parsing
